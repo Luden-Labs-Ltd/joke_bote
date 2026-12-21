@@ -9,6 +9,7 @@ import { captureException, initSentry } from "./sentry.js";
 import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
+import { classifyCommitFiles, commitKindLabel, type CommitKind } from "./commit-kind.js";
 
 dotenv.config();
 initSentry();
@@ -534,9 +535,11 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
   }
 
   const messages = await Promise.all(payload.commits.map(async (commit) => {
-    const analysis = await summarizeGitHubCommit(payload, commit);
+    const details = await getGitHubCommitDetails(payload.repository.full_name, commit.id);
+    const kind = classifyCommitFiles(details.files, Boolean(details.files && details.files.length < 300));
+    const analysis = await summarizeGitHubCommit(payload, commit, details, kind);
     commitStore.setSummary(payload.repository.full_name, commit.id, analysis.summary);
-    return formatGitHubCommitMessage(payload, commit, analysis);
+    return formatGitHubCommitMessage(payload, commit, analysis, kind);
   }));
   const results = await Promise.allSettled(
     [...githubCommitChatIds].flatMap((chatId) =>
@@ -551,26 +554,28 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
   });
 }
 
-function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis): string {
+function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis, kind: CommitKind): string {
   const project = escapeHtml(payload.repository.full_name);
   const author = escapeHtml(commit.author.username || commit.author.name || payload.sender.login);
   const commitUrl = `${payload.repository.html_url}/commit/${commit.id}`;
-  const steps = analysis.steps.map((step, index) => `${index + 1}. ${escapeHtml(step)}`);
-
   return [
     `Проект: ${project}`,
     `Автор: ${author}`,
-    `Коммит: <a href="${commitUrl}">${commit.id}</a>`,
-    `Суть: ${escapeHtml(analysis.summary)}`,
-    ...(steps.length > 0 ? ["Этапы:", ...steps] : []),
-    ...(analysis.result ? [`Итог: ${escapeHtml(analysis.result)}`] : []),
+    `Коммит: <a href="${commitUrl}">${commit.id.slice(0, 8)}</a>`,
+    `Тип: ${commitKindLabel(kind)}`,
+    `Изменение: ${escapeHtml(analysis.summary)}`,
   ].join("\n");
 }
 
-async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubCommit): Promise<GitHubCommitAnalysis> {
-  const changeDetails = await getGitHubCommitDetails(payload.repository.full_name, commit.id);
+async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubCommit, changeDetails: GitHubCommitDetails, kind: CommitKind): Promise<GitHubCommitAnalysis> {
+  if (kind === "tests_docs") {
+    return { summary: "Изменены только тесты или документация. Изменений кода приложения в этом коммите нет." };
+  }
+  if (kind === "unknown") {
+    return { summary: "Состав изменений не удалось полностью проверить по GitHub. Посмотрите diff по ссылке на коммит." };
+  }
   if (!hasGeminiAccess()) {
-    return { summary: "Внесены изменения в проект. Подробности доступны по ссылке на коммит.", steps: [] };
+    return { summary: "Описание недоступно; проверьте изменения по ссылке на коммит." };
   }
 
   try {
@@ -593,7 +598,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
       commitId: commit.id,
       error: getErrorMessage(error),
     });
-    return { summary: "Внесены изменения в проект. Подробности доступны по ссылке на коммит.", steps: [] };
+    return { summary: "Описание недоступно; проверьте изменения по ссылке на коммит." };
   }
 }
 
@@ -608,13 +613,13 @@ function buildGitHubCommitSummaryInput(payload: GitHubPushPayload, commit: GitHu
 }
 
 const githubCommitSummaryInstructions = [
-  "Ты пишешь понятное обновление для команды о конкретном коммите.",
+  "Ты пишешь одно короткое предложение о конкретном коммите для команды.",
   "СТРОГО пиши только по-русски, даже если исходные данные написаны на английском. Молча переводи их смысл на русский.",
   "Английские слова допустимы только в названиях файлов, классов, функций и других технических идентификаторах; английских предложений быть не должно.",
-  "Покажи только главные изменения по этапам: от одного до четырёх пунктов, каждый этап — отдельное конкретное действие из diff, в логичном порядке.",
-  "Не перечисляй все файлы, тесты и мелкие правки. Объединяй однотипные изменения в один этап; если коммит большой, выбери только наиболее важные.",
-  "Объясни, что именно изменилось для продукта или разработчиков и к какому результату это приводит.",
-  "Не пересказывай название коммита, не выдумывай цель и не пиши общие фразы вроде 'обновлён код'.",
+  "Опиши конкретное изменение из diff одним предложением. Укажи, если изменение относится только к тестам, документации или настройкам.",
+  "Не называй коммит выполненной задачей и не делай выводов о качестве, стабильности или результате для пользователей без прямого подтверждения в diff.",
+  "Если diff недоступен или недостаточен, прямо скажи, что назначение изменений не удалось проверить.",
+  "Не пересказывай название коммита и не выдумывай цель.",
   "Каждая строка должна быть законченной мыслью и оканчиваться точкой, вопросительным или восклицательным знаком.",
 ].join(" ");
 
@@ -646,18 +651,11 @@ function isCompleteRussianCommitSummary(summary: string, maxCharacters = 320): b
 }
 
 function limitGitHubCommitAnalysis(analysis: GitHubCommitAnalysis): GitHubCommitAnalysis {
-  return {
-    summary: limitGitHubCommitSummary(analysis.summary),
-    steps: analysis.steps.slice(0, 4).map((step) => limitGitHubCommitSummary(step, 280)),
-    result: analysis.result ? limitGitHubCommitSummary(analysis.result, 280) : undefined,
-  };
+  return { summary: limitGitHubCommitSummary(analysis.summary) };
 }
 
 function isCompleteRussianCommitAnalysis(analysis: GitHubCommitAnalysis): boolean {
-  return isCompleteRussianCommitSummary(analysis.summary)
-    && analysis.steps.length <= 4
-    && analysis.steps.every((step) => isCompleteRussianCommitSummary(step, 280))
-    && (!analysis.result || isCompleteRussianCommitSummary(analysis.result, 280));
+  return isCompleteRussianCommitSummary(analysis.summary);
 }
 
 async function summarizeGitHubCommitWithGemini(
@@ -667,7 +665,7 @@ async function summarizeGitHubCommitWithGemini(
   attempt: number,
 ): Promise<GitHubCommitAnalysis> {
   const retryInstruction = attempt > 1
-    ? "Предыдущий ответ был оборван. Верни только 2–3 самых важных этапа, не перечисляй мелкие правки и обязательно закончи каждое предложение знаком препинания."
+    ? "Предыдущий ответ был оборван. Верни только одно короткое законченное предложение."
     : "";
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(githubCommitModel)}:generateContent?key=${encodeURIComponent(geminiApiKey!)}`,
@@ -681,25 +679,14 @@ async function summarizeGitHubCommitWithGemini(
           // A commit digest does not need chain-of-thought. Without this, Flash can spend
           // the entire response budget on thinking and return only the beginning of a sentence.
           thinkingConfig: { thinkingBudget: 0 },
-          // A hard schema limit prevents large commits from being truncated while the
-          // model tries to enumerate every changed file. The modest extra room also
-          // lets it close the JSON response reliably.
-          maxOutputTokens: 768,
+          maxOutputTokens: 256,
           responseMimeType: "application/json",
           responseSchema: {
             type: "OBJECT",
             properties: {
               summary: { type: "STRING", description: "Краткое законченное описание коммита на русском языке." },
-              steps: {
-                type: "ARRAY",
-                items: { type: "STRING" },
-                minItems: 1,
-                maxItems: 4,
-                description: "От одного до четырёх последовательных главных изменений из коммита. Не перечисляй все файлы и мелкие правки.",
-              },
-              result: { type: "STRING", description: "Краткий итог изменений для продукта или разработчиков на русском языке." },
             },
-            required: ["summary", "steps"],
+            required: ["summary"],
           },
         },
       }),
@@ -725,18 +712,13 @@ function extractGitHubCommitAnalysis(body: GeminiGenerateContentResponse): GitHu
   }
 
   try {
-    const parsed = JSON.parse(text) as { summary?: unknown; steps?: unknown; result?: unknown };
-    if (typeof parsed.summary !== "string" || !Array.isArray(parsed.steps)) {
+    const parsed = JSON.parse(text) as { summary?: unknown };
+    if (typeof parsed.summary !== "string") {
       return undefined;
     }
 
-    const steps = parsed.steps
-      .filter((step): step is string => typeof step === "string")
-      .map((step) => step.replace(/\s+/g, " ").trim())
-      .filter(Boolean);
     const summary = parsed.summary.replace(/\s+/g, " ").trim();
-    const result = typeof parsed.result === "string" ? parsed.result.replace(/\s+/g, " ").trim() : undefined;
-    return summary ? { summary, steps, result } : undefined;
+    return summary ? { summary } : undefined;
   } catch {
     throw new Error("Gemini returned invalid JSON for commit summary");
   }
@@ -1961,8 +1943,6 @@ type GitHubCommitFile = {
 
 type GitHubCommitAnalysis = {
   summary: string;
-  steps: string[];
-  result?: string;
 };
 
 type GeminiGenerateContentResponse = {
