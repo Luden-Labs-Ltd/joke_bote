@@ -6,7 +6,8 @@ export type FileKind = "code" | "tests" | "docs";
 export function fileKind(filename: string): FileKind {
   const path = filename.toLowerCase();
   const name = path.split("/").at(-1) ?? "";
-  if (/(^|\/)(__tests__|__mocks__|tests?|e2e|integration|stories|fixtures|screenshots)(\/|$)/.test(path)
+  if (/(^|\/)(__tests__|__mocks__|tests?|e2e|integration|stories|fixtures|screenshots|qa)(\/|$)/.test(path)
+    || /^scripts\/verify\.(?:[cm]?js|tsx?)$/.test(path)
     || /(^|[._-])(test|spec|stories|story|fixture)([._-]|$)/.test(name)) return "tests";
   if (/(^|\/)(docs?|documentation)(\/|$)/.test(path)
     || /\.(md|mdx|rst|adoc|txt)$/.test(name)

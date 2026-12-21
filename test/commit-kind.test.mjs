@@ -55,6 +55,19 @@ test("distinguishes test-only and documentation-only changes without AI", () => 
   }
 });
 
+test("treats QA load scripts and verification runner as supporting work", () => {
+  const files = [
+    "scripts/qa/bgu-131-load.cjs",
+    "scripts/qa/bgu-131-load.test.cjs",
+    "scripts/qa/bgu-131-local.sh",
+    "scripts/verify.mjs",
+    "docs/development/reports/bgu-131-local-load.md",
+  ].map((filename) => ({ filename }));
+  assert.equal(classifyCommitFiles(files), "tests_docs");
+  assert.equal(supportOnlyPurpose(files, classifyCommitFiles(files)), "tests_docs");
+  assert.equal(commitPurposeLabel(supportOnlyPurpose(files, classifyCommitFiles(files))), "Только тесты и документация");
+});
+
 test("uses a complete webhook file list when the private GitHub diff is unavailable", () => {
   const files = filesFromWebhook({ added: [], modified: ["backend/src/auth/sign-in-email.ts", "backend/src/auth/email-otp.service.spec.ts"], removed: ["docs/status.md"] });
   assert.equal(classifyCommitFiles(files, Boolean(files)), "mixed");
