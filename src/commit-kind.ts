@@ -1,5 +1,21 @@
 export type CommitKind = "code" | "tests_docs" | "mixed" | "unknown";
 
+export type WebhookCommitFiles = { added?: string[]; modified?: string[]; removed?: string[] };
+
+export function filesFromWebhook(commit: WebhookCommitFiles): { filename: string }[] | undefined {
+  if (![commit.added, commit.modified, commit.removed].every(Array.isArray)) return undefined;
+  const paths = [...commit.added!, ...commit.modified!, ...commit.removed!];
+  if (!paths.every((path) => typeof path === "string" && path.length > 0)) return undefined;
+  return [...new Set(paths)].map((filename) => ({ filename }));
+}
+
+export function summarizeUnverifiedDiff(files: { filename: string }[] | undefined): string {
+  if (!files?.length) return "Список файлов и diff недоступны; содержание коммита не проверено.";
+  const names = files.slice(0, 3).map(({ filename }) => filename.split("/").at(-1) || filename);
+  const suffix = files.length > names.length ? ` и ещё ${files.length - names.length}` : "";
+  return `Изменены файлы ${names.join(", ")}${suffix}; содержание изменений не проверено из-за недоступного diff.`;
+}
+
 export function classifyCommitFiles(files: { filename: string }[] | undefined, complete = true): CommitKind {
   if (!complete || !files?.length) return "unknown";
   let support = false;

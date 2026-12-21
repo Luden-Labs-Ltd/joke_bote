@@ -9,7 +9,7 @@ import { captureException, initSentry } from "./sentry.js";
 import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
-import { classifyCommitFiles, commitKindLabel, type CommitKind } from "./commit-kind.js";
+import { classifyCommitFiles, commitKindLabel, filesFromWebhook, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
 
 dotenv.config();
 initSentry();
@@ -536,7 +536,11 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
 
   const messages = await Promise.all(payload.commits.map(async (commit) => {
     const details = await getGitHubCommitDetails(payload.repository.full_name, commit.id);
-    const kind = classifyCommitFiles(details.files, Boolean(details.files && details.files.length < 300));
+    const webhookFiles = filesFromWebhook(commit);
+    const apiFilesComplete = Boolean(details.files && details.files.length > 0 && details.files.length < 300);
+    const files = apiFilesComplete ? details.files : webhookFiles;
+    const kind = classifyCommitFiles(files, apiFilesComplete || Boolean(webhookFiles));
+    if (!apiFilesComplete) details.files = files;
     const analysis = await summarizeGitHubCommit(payload, commit, details, kind);
     commitStore.setSummary(payload.repository.full_name, commit.id, analysis.summary);
     return formatGitHubCommitMessage(payload, commit, analysis, kind);
@@ -571,7 +575,10 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
     return { summary: "Изменены только тесты или документация. Изменений кода приложения в этом коммите нет." };
   }
   if (kind === "unknown") {
-    return { summary: "Состав изменений не удалось полностью проверить по GitHub. Посмотрите diff по ссылке на коммит." };
+    return { summary: summarizeUnverifiedDiff(changeDetails.files) };
+  }
+  if (!changeDetails.files?.some((file) => file.patch)) {
+    return { summary: summarizeUnverifiedDiff(changeDetails.files) };
   }
   if (!hasGeminiAccess()) {
     return { summary: "Описание недоступно; проверьте изменения по ссылке на коммит." };
