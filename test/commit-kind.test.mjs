@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyCommitFiles, commitKindLabel, filesFromWebhook, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { commitPurposeLabel, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
 import { generateAuthorInsight } from "../dist/author-insight.js";
 
 test("classifies test and documentation only commits without relying on the message", () => {
@@ -31,6 +32,29 @@ test("names the actual changed file types", () => {
   }
 });
 
+test("reports a change purpose instead of treating code and docs as a purpose", () => {
+  const codeAndDocs = [{ filename: "apps/mobile/src/training/training-screen.tsx" }, { filename: "docs/TRAINING_MODE.md" }];
+  assert.equal(supportOnlyPurpose(codeAndDocs, classifyCommitFiles(codeAndDocs)), undefined);
+  assert.equal(commitPurposeLabel("feature"), "Новая возможность");
+  assert.equal(commitPurposeLabel("fix"), "Исправление ошибки");
+  assert.equal(commitPurposeLabel("refactor"), "Рефакторинг");
+  assert.equal(commitPurposeLabel("unknown"), "Не удалось определить");
+  assert.equal(parseCommitPurpose("feature"), "feature");
+  assert.equal(parseCommitPurpose("tests"), undefined);
+  assert.equal(parseCommitPurpose("код"), undefined);
+});
+
+test("distinguishes test-only and documentation-only changes without AI", () => {
+  for (const [paths, expected] of [
+    [["src/main.test.ts"], "tests"],
+    [["README.md"], "docs"],
+    [["src/main.test.ts", "README.md"], "tests_docs"],
+  ]) {
+    const files = paths.map((filename) => ({ filename }));
+    assert.equal(supportOnlyPurpose(files, classifyCommitFiles(files)), expected);
+  }
+});
+
 test("uses a complete webhook file list when the private GitHub diff is unavailable", () => {
   const files = filesFromWebhook({ added: [], modified: ["backend/src/auth/sign-in-email.ts", "backend/src/auth/email-otp.service.spec.ts"], removed: ["docs/status.md"] });
   assert.equal(classifyCommitFiles(files, Boolean(files)), "mixed");
@@ -48,4 +72,12 @@ test("author insight does not turn test-only changes into completed tasks", asyn
   const result = await generateAuthorInsight("Alice", activity, "unused", "unused");
   assert.match(result.summary, /нельзя подтвердить выполнение продуктовых задач/);
   assert.deepEqual(result.evidence, []);
+});
+
+test("author insight excludes the new support-only summaries", async () => {
+  for (const summary of ["Только тесты. Изменений кода приложения в этом коммите нет.", "Только документация. Изменений кода приложения в этом коммите нет.", "Только тесты и документация. Изменений кода приложения в этом коммите нет."]) {
+    const activity = { activeDays: 1, repositoryCount: 1, days: [], repositories: [], recent: [{ sha: "a".repeat(40), summary }] };
+    const result = await generateAuthorInsight("Alice", activity, "unused", "unused");
+    assert.deepEqual(result.evidence, []);
+  }
 });

@@ -9,7 +9,8 @@ import { captureException, initSentry } from "./sentry.js";
 import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
-import { classifyCommitFiles, commitKindLabel, filesFromWebhook, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
+import { classifyCommitFiles, fileKind, filesFromWebhook, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
+import { commitPurposeLabel, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
 initSentry();
@@ -543,7 +544,7 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     if (!apiFilesComplete) details.files = files;
     const analysis = await summarizeGitHubCommit(payload, commit, details, kind);
     commitStore.setSummary(payload.repository.full_name, commit.id, analysis.summary);
-    return formatGitHubCommitMessage(payload, commit, analysis, kind, files);
+    return formatGitHubCommitMessage(payload, commit, analysis);
   }));
   const results = await Promise.allSettled(
     [...githubCommitChatIds].flatMap((chatId) =>
@@ -558,30 +559,33 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
   });
 }
 
-function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis, kind: CommitKind, files?: { filename: string }[]): string {
+function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis): string {
   const project = escapeHtml(payload.repository.full_name.split("/").at(-1) || payload.repository.full_name);
   const author = escapeHtml(commit.author.username || commit.author.name || payload.sender.login);
   const commitUrl = escapeHtml(`${payload.repository.html_url}/commit/${commit.id}`);
   return [
     `Проект: ${project}`,
     `Автор: ${author}`,
-    `Тип: ${commitKindLabel(kind, files)}`,
+    `Тип: ${commitPurposeLabel(analysis.purpose)}`,
     `Изменение: <a href="${commitUrl}">${escapeHtml(analysis.summary)}</a>`,
   ].join("\n");
 }
 
 async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubCommit, changeDetails: GitHubCommitDetails, kind: CommitKind): Promise<GitHubCommitAnalysis> {
   if (kind === "tests_docs") {
-    return { summary: "Изменены только тесты или документация. Изменений кода приложения в этом коммите нет." };
+    const purpose = supportOnlyPurpose(changeDetails.files, kind) ?? "unknown";
+    return { purpose, summary: `${commitPurposeLabel(purpose)}. Изменений кода приложения в этом коммите нет.` };
   }
   if (kind === "unknown") {
-    return { summary: summarizeUnverifiedDiff(changeDetails.files) };
+    return { purpose: "unknown", summary: summarizeUnverifiedDiff(changeDetails.files) };
   }
-  if (!changeDetails.files?.some((file) => file.patch)) {
-    return { summary: summarizeUnverifiedDiff(changeDetails.files) };
+  if (!changeDetails.files?.some((file) => file.patch)
+    || changeDetails.files.some((file) => fileKind(file.filename) === "code" && !file.patch)
+    || formatGitHubDiff(changeDetails.files).length >= 80_000) {
+    return { purpose: "unknown", summary: summarizeUnverifiedDiff(changeDetails.files) };
   }
   if (!hasGeminiAccess()) {
-    return { summary: "Описание недоступно; проверьте изменения по ссылке на коммит." };
+    return { purpose: "unknown", summary: "Описание недоступно; проверьте изменения по ссылке на коммит." };
   }
 
   try {
@@ -604,7 +608,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
       commitId: commit.id,
       error: getErrorMessage(error),
     });
-    return { summary: "Описание недоступно; проверьте изменения по ссылке на коммит." };
+    return { purpose: "unknown", summary: "Описание недоступно; проверьте изменения по ссылке на коммит." };
   }
 }
 
@@ -619,7 +623,10 @@ function buildGitHubCommitSummaryInput(payload: GitHubPushPayload, commit: GitHu
 }
 
 const githubCommitSummaryInstructions = [
-  "Ты пишешь одно короткое предложение о конкретном коммите для команды.",
+  "Ты определяешь назначение конкретного коммита по diff и пишешь одно короткое предложение для команды.",
+  "Выбери purpose: feature — добавлено новое поведение или возможность для пользователя; fix — исправлено существовавшее неверное поведение; refactor — перестроен код без изменения поведения; performance — улучшена скорость или расход ресурсов; maintenance — изменены настройки, сборка или внутренняя инфраструктура; unknown — diff не позволяет уверенно выбрать один тип.",
+  "Оцени реальное изменение, а не сообщение коммита. Документация и тесты рядом с кодом не превращают новую возможность в рефакторинг.",
+  "Не выбирай feature только потому, что добавлены строки. Если в diff есть несколько независимых изменений разных типов, выбери unknown.",
   "СТРОГО пиши только по-русски, даже если исходные данные написаны на английском. Молча переводи их смысл на русский.",
   "Английские слова допустимы только в названиях файлов, классов, функций и других технических идентификаторах; английских предложений быть не должно.",
   "Опиши конкретное изменение из diff одним предложением. Укажи, если изменение относится только к тестам, документации или настройкам.",
@@ -657,7 +664,7 @@ function isCompleteRussianCommitSummary(summary: string, maxCharacters = 320): b
 }
 
 function limitGitHubCommitAnalysis(analysis: GitHubCommitAnalysis): GitHubCommitAnalysis {
-  return { summary: limitGitHubCommitSummary(analysis.summary) };
+  return { purpose: analysis.purpose, summary: limitGitHubCommitSummary(analysis.summary) };
 }
 
 function isCompleteRussianCommitAnalysis(analysis: GitHubCommitAnalysis): boolean {
@@ -691,8 +698,9 @@ async function summarizeGitHubCommitWithGemini(
             type: "OBJECT",
             properties: {
               summary: { type: "STRING", description: "Краткое законченное описание коммита на русском языке." },
+              purpose: { type: "STRING", enum: ["feature", "fix", "refactor", "performance", "maintenance", "unknown"], description: "Тип действия, подтверждённый diff." },
             },
-            required: ["summary"],
+            required: ["summary", "purpose"],
           },
         },
       }),
@@ -718,13 +726,14 @@ function extractGitHubCommitAnalysis(body: GeminiGenerateContentResponse): GitHu
   }
 
   try {
-    const parsed = JSON.parse(text) as { summary?: unknown };
-    if (typeof parsed.summary !== "string") {
+    const parsed = JSON.parse(text) as { summary?: unknown; purpose?: unknown };
+    const purpose = parseCommitPurpose(parsed.purpose);
+    if (typeof parsed.summary !== "string" || !purpose) {
       return undefined;
     }
 
     const summary = parsed.summary.replace(/\s+/g, " ").trim();
-    return summary ? { summary } : undefined;
+    return summary ? { purpose, summary } : undefined;
   } catch {
     throw new Error("Gemini returned invalid JSON for commit summary");
   }
@@ -1948,6 +1957,7 @@ type GitHubCommitFile = {
 };
 
 type GitHubCommitAnalysis = {
+  purpose: CommitPurpose;
   summary: string;
 };
 

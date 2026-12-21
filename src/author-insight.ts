@@ -3,7 +3,7 @@ import type { AuthorActivity } from "./commit-store.js";
 export async function generateAuthorInsight(name: string, activity: AuthorActivity, apiKey: string, model: string, monthLabel = "выбранный месяц"): Promise<{ summary: string; evidence: string[] }> {
   const commits = activity.recent;
   if (!commits.length) throw new Error("Нет коммитов за выбранный месяц");
-  const relevant = commits.filter((commit) => !commit.summary?.startsWith("Изменены только тесты или документация."));
+  const relevant = commits.filter((commit) => !/^(?:Изменены только тесты или документация|Только тесты|Только документация|Только тесты и документация)\./.test(commit.summary ?? ""));
   if (!relevant.length) return { summary: "В доступных коммитах за месяц есть только изменения тестов или документации. По ним нельзя подтвердить выполнение продуктовых задач.", evidence: [] };
   const step = Math.max(1, Math.ceil(relevant.length / 80));
   const sample = relevant.filter((_, index) => index % step === 0).slice(0, 80);

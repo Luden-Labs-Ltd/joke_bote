@@ -1,9 +1,9 @@
 export type CommitKind = "code" | "tests_docs" | "mixed" | "unknown";
 
 export type WebhookCommitFiles = { added?: string[]; modified?: string[]; removed?: string[] };
-type FileKind = "code" | "tests" | "docs";
+export type FileKind = "code" | "tests" | "docs";
 
-function fileKind(filename: string): FileKind {
+export function fileKind(filename: string): FileKind {
   const path = filename.toLowerCase();
   const name = path.split("/").at(-1) ?? "";
   if (/(^|\/)(__tests__|__mocks__|tests?|e2e|integration|stories|fixtures|screenshots)(\/|$)/.test(path)
