@@ -9,7 +9,7 @@ import { captureException, initSentry } from "./sentry.js";
 import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
-import { classifyCommitFiles, fileKind, filesFromWebhook, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
+import { classifyCommitFiles, fileKind, filesFromWebhook, formatCodeDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
 import { commitPurposeLabel, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
@@ -581,7 +581,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
   }
   if (!changeDetails.files?.some((file) => file.patch)
     || changeDetails.files.some((file) => fileKind(file.filename) === "code" && !file.patch)
-    || formatGitHubDiff(changeDetails.files).length >= 80_000) {
+    || formatCodeDiff(changeDetails.files).length >= 80_000) {
     return { purpose: "unknown", summary: summarizeUnverifiedDiff(changeDetails.files) };
   }
   if (!hasGeminiAccess()) {
@@ -618,7 +618,7 @@ function buildGitHubCommitSummaryInput(payload: GitHubPushPayload, commit: GitHu
     `Проект: ${payload.repository.full_name}`,
     `Сообщение коммита: ${commit.message.trim()}`,
     `Изменённые файлы: ${formatGitHubChangedFiles(changeDetails.files) || formatChangedFiles(commit) || "не переданы"}`,
-    `Diff:\n${formatGitHubDiff(changeDetails.files) || "недоступен"}`,
+    `Diff кода (тесты и документация перечислены выше):\n${formatCodeDiff(changeDetails.files) || "недоступен"}`,
   ].join("\n");
 }
 
@@ -784,13 +784,6 @@ function formatGitHubChangedFiles(files: GitHubCommitFile[] | undefined): string
     .slice(0, 30)
     .map((file) => `${file.status ?? "changed"}: ${file.filename}`)
     .join(", ");
-}
-
-function formatGitHubDiff(files: GitHubCommitFile[] | undefined): string {
-  return (files ?? [])
-    .flatMap((file) => file.patch ? [`Файл: ${file.filename}\n${file.patch}`] : [])
-    .join("\n\n")
-    .slice(0, 80_000);
 }
 
 function formatChangedFiles(commit: GitHubCommit): string {

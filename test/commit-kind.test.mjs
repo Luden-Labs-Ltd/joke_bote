@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommitFiles, commitKindLabel, filesFromWebhook, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
 import { commitPurposeLabel, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
 import { generateAuthorInsight } from "../dist/author-insight.js";
 
@@ -66,6 +66,17 @@ test("treats QA load scripts and verification runner as supporting work", () => 
   assert.equal(classifyCommitFiles(files), "tests_docs");
   assert.equal(supportOnlyPurpose(files, classifyCommitFiles(files)), "tests_docs");
   assert.equal(commitPurposeLabel(supportOnlyPurpose(files, classifyCommitFiles(files))), "Только тесты и документация");
+});
+
+test("large test patches do not hide a smaller product change from purpose analysis", () => {
+  const files = [
+    { filename: "apps/backend/test/reviews.e2e-spec.ts", patch: "+".repeat(85_000) },
+    { filename: "docs/reviews.md", patch: "+".repeat(2_000) },
+    { filename: "apps/backend/src/reviews/service.ts", patch: "+addClarification()" },
+  ];
+  assert.equal(formatCodeDiff(files), "Файл: apps/backend/src/reviews/service.ts\n+addClarification()");
+  assert.ok(formatCodeDiff(files).length < 80_000);
+  assert.equal(formatCodeDiff([{ filename: "src/large.ts", patch: "+".repeat(81_000) }]).length, 80_000);
 });
 
 test("uses a complete webhook file list when the private GitHub diff is unavailable", () => {

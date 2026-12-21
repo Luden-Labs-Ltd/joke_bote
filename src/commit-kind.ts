@@ -15,6 +15,14 @@ export function fileKind(filename: string): FileKind {
   return "code";
 }
 
+export function formatCodeDiff(files: { filename: string; patch?: string }[] | undefined): string {
+  return (files ?? [])
+    .filter((file) => fileKind(file.filename) === "code" && file.patch)
+    .map((file) => `Файл: ${file.filename}\n${file.patch}`)
+    .join("\n\n")
+    .slice(0, 80_000);
+}
+
 export function filesFromWebhook(commit: WebhookCommitFiles): { filename: string }[] | undefined {
   if (![commit.added, commit.modified, commit.removed].every(Array.isArray)) return undefined;
   const paths = [...commit.added!, ...commit.modified!, ...commit.removed!];
