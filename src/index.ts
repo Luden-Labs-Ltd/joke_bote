@@ -543,7 +543,7 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     if (!apiFilesComplete) details.files = files;
     const analysis = await summarizeGitHubCommit(payload, commit, details, kind);
     commitStore.setSummary(payload.repository.full_name, commit.id, analysis.summary);
-    return formatGitHubCommitMessage(payload, commit, analysis, kind);
+    return formatGitHubCommitMessage(payload, commit, analysis, kind, files);
   }));
   const results = await Promise.allSettled(
     [...githubCommitChatIds].flatMap((chatId) =>
@@ -558,14 +558,14 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
   });
 }
 
-function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis, kind: CommitKind): string {
+function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis, kind: CommitKind, files?: { filename: string }[]): string {
   const project = escapeHtml(payload.repository.full_name.split("/").at(-1) || payload.repository.full_name);
   const author = escapeHtml(commit.author.username || commit.author.name || payload.sender.login);
   const commitUrl = escapeHtml(`${payload.repository.html_url}/commit/${commit.id}`);
   return [
     `Проект: ${project}`,
     `Автор: ${author}`,
-    `Тип: ${commitKindLabel(kind)}`,
+    `Тип: ${commitKindLabel(kind, files)}`,
     `Изменение: <a href="${commitUrl}">${escapeHtml(analysis.summary)}</a>`,
   ].join("\n");
 }

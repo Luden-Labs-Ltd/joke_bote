@@ -1,6 +1,18 @@
 export type CommitKind = "code" | "tests_docs" | "mixed" | "unknown";
 
 export type WebhookCommitFiles = { added?: string[]; modified?: string[]; removed?: string[] };
+type FileKind = "code" | "tests" | "docs";
+
+function fileKind(filename: string): FileKind {
+  const path = filename.toLowerCase();
+  const name = path.split("/").at(-1) ?? "";
+  if (/(^|\/)(__tests__|__mocks__|tests?|e2e|integration|stories|fixtures|screenshots)(\/|$)/.test(path)
+    || /(^|[._-])(test|spec|stories|story|fixture)([._-]|$)/.test(name)) return "tests";
+  if (/(^|\/)(docs?|documentation)(\/|$)/.test(path)
+    || /\.(md|mdx|rst|adoc|txt)$/.test(name)
+    || /^(readme|changelog|license|contributing)(\.|$)/.test(name)) return "docs";
+  return "code";
+}
 
 export function filesFromWebhook(commit: WebhookCommitFiles): { filename: string }[] | undefined {
   if (![commit.added, commit.modified, commit.removed].every(Array.isArray)) return undefined;
@@ -18,26 +30,23 @@ export function summarizeUnverifiedDiff(files: { filename: string }[] | undefine
 
 export function classifyCommitFiles(files: { filename: string }[] | undefined, complete = true): CommitKind {
   if (!complete || !files?.length) return "unknown";
-  let support = false;
-  let code = false;
-  for (const { filename } of files) {
-    const path = filename.toLowerCase();
-    const name = path.split("/").at(-1) ?? "";
-    const isSupport = /(^|\/)(__tests__|__mocks__|tests?|e2e|integration|docs?|documentation|stories|fixtures|screenshots)(\/|$)/.test(path)
-      || /(^|[._-])(test|spec|stories|story|fixture)([._-]|$)/.test(name)
-      || /\.(md|mdx|rst|adoc|txt)$/.test(name)
-      || /^(readme|changelog|license|contributing)(\.|$)/.test(name);
-    if (isSupport) support = true;
-    else code = true;
-  }
+  const kinds = new Set(files.map(({ filename }) => fileKind(filename)));
+  const support = kinds.has("tests") || kinds.has("docs");
+  const code = kinds.has("code");
   return support && code ? "mixed" : support ? "tests_docs" : "code";
 }
 
-export function commitKindLabel(kind: CommitKind): string {
+export function commitKindLabel(kind: CommitKind, files?: { filename: string }[]): string {
+  if (kind !== "unknown" && files?.length) {
+    const kinds = new Set(files.map(({ filename }) => fileKind(filename)));
+    const parts = (["code", "tests", "docs"] as const).filter((part) => kinds.has(part)).map((part) => ({ code: "Код", tests: "тесты", docs: "документация" })[part]);
+    if (parts.length === 1) return kinds.has("code") ? "Изменён код" : `Только ${parts[0]}`;
+    return kinds.has("code") ? parts.join(", ").replace(/, ([^,]+)$/, " и $1") : `Только ${parts.join(" и ")}`;
+  }
   switch (kind) {
     case "code": return "Изменён код";
-    case "tests_docs": return "Только тесты и документация";
-    case "mixed": return "Код, тесты или документация";
+    case "tests_docs": return "Только тесты или документация";
+    case "mixed": return "Код и вспомогательные файлы";
     case "unknown": return "Состав изменений не проверен";
   }
 }

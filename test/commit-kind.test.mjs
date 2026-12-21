@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommitFiles, filesFromWebhook, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { classifyCommitFiles, commitKindLabel, filesFromWebhook, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
 import { generateAuthorInsight } from "../dist/author-insight.js";
 
 test("classifies test and documentation only commits without relying on the message", () => {
@@ -14,6 +14,21 @@ test("classifies test and documentation only commits without relying on the mess
   assert.equal(classifyCommitFiles([{ filename: "src/reviews/sync.ts" }]), "code");
   assert.equal(classifyCommitFiles([{ filename: "src/reviews/sync.test.ts" }], false), "unknown");
   assert.equal(classifyCommitFiles([]), "unknown");
+});
+
+test("names the actual changed file types", () => {
+  const examples = [
+    [["apps/mobile/src/training/training-screen.tsx", "docs/TRAINING_MODE.md"], "Код и документация"],
+    [["src/main.ts", "src/main.test.ts"], "Код и тесты"],
+    [["src/main.ts", "src/main.test.ts", "README.md"], "Код, тесты и документация"],
+    [["src/main.test.ts"], "Только тесты"],
+    [["README.md"], "Только документация"],
+    [["src/main.test.ts", "README.md"], "Только тесты и документация"],
+  ];
+  for (const [paths, expected] of examples) {
+    const files = paths.map((filename) => ({ filename }));
+    assert.equal(commitKindLabel(classifyCommitFiles(files), files), expected);
+  }
 });
 
 test("uses a complete webhook file list when the private GitHub diff is unavailable", () => {
