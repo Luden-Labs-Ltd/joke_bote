@@ -555,15 +555,14 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
 }
 
 function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis, kind: CommitKind): string {
-  const project = escapeHtml(payload.repository.full_name);
+  const project = escapeHtml(payload.repository.full_name.split("/").at(-1) || payload.repository.full_name);
   const author = escapeHtml(commit.author.username || commit.author.name || payload.sender.login);
-  const commitUrl = `${payload.repository.html_url}/commit/${commit.id}`;
+  const commitUrl = escapeHtml(`${payload.repository.html_url}/commit/${commit.id}`);
   return [
     `Проект: ${project}`,
     `Автор: ${author}`,
-    `Коммит: <a href="${commitUrl}">${commit.id.slice(0, 8)}</a>`,
     `Тип: ${commitKindLabel(kind)}`,
-    `Изменение: ${escapeHtml(analysis.summary)}`,
+    `Изменение: <a href="${commitUrl}">${escapeHtml(analysis.summary)}</a>`,
   ].join("\n");
 }
 
