@@ -1,3 +1,5 @@
+import "./inbound.js";
+import { stage } from "./railway.js";
 import { AlertQueue, type Alert } from "./alert-queue.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
@@ -47,6 +49,37 @@ function metricSummary(description: unknown, query: unknown): string {
   return `${period} ${detail ? "Фильтр правила: " + detail : "В сводке нет конкретной причины."}`;
 }
 
+function trafficAlert(event: {message?:unknown;title?:unknown;logentry?:{formatted?:unknown};tags?:unknown},issue:string):Alert|undefined {
+  const message=[event.message,event.title,event.logentry?.formatted].find(x=>typeof x==="string"&&x.startsWith("LLTraffic1 "));
+  if(typeof message!=="string")return;
+  const fields=/^LLTraffic1 (source|auth|distributed|surge|normal|test) (\d{1,10}) (\d{1,5}) (\d{1,10}) (\d{1,10}) (-|[a-f0-9]{12})$/.exec(message);
+  if(!fields)return;
+  const [,kind,total,count,denied,hits,source]=fields;
+  const tags=event.tags;
+  const tag=(key:string)=>{
+    const v=Array.isArray(tags)?tags.find(pair=>Array.isArray(pair)&&pair[0]===key)?.[1]:(tags as Record<string,unknown>|undefined)?.[key];
+    return typeof v==="string"&&/^[a-zA-Z0-9@ _()./-]{1,80}$/.test(v)?v:"";
+  };
+  const project=tag("traffic_project"), service=tag("traffic_service");
+  const env=tag("traffic_environment")||tag("environment");
+  if(!project||!service||!env)return;
+  const headings:Record<string,string>={
+    distributed:"🚨 Возможная DDoS-атака · распределённый всплеск",
+    surge:"📈 Всплеск входящих запросов",
+    auth:"⚠️ Много отказов в доступе (401/403)",
+    source:"⚠️ Высокая активность одного источника",
+    normal:"✅ Нагрузка вернулась в норму",
+    test:"🧪 ТЕСТ · Проверка уведомлений, атаки нет"
+  };
+  return {key:`traffic:${project}:${service}:${env}:${kind}:${issue}`,text:[
+    headings[kind],`${project} · ${service}`,stage(project,env,service),
+    new Date().toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})+" МСК",
+    `За интервал до 60 с: запросов ${total}, источников ${count==="4096"?"≥":""}${count}, отказов ${denied}.`,
+    source!=="-"&&`Источник #${source} · ${hits} ${kind==="auth"?"отказов":"запросов"}`,
+    `https://ludenlabs.sentry.io/issues/${issue}/`
+  ].filter(Boolean).join("\n")};
+}
+
 function parseAlert(resource: string, body: Buffer): Alert | undefined {
   const payload = JSON.parse(body.toString("utf8"));
   const data = payload?.data;
@@ -54,6 +87,8 @@ function parseAlert(resource: string, body: Buffer): Alert | undefined {
     const event = data?.event;
     const issue = numericId(event?.issue_id);
     if (!issue || (event.level !== "fatal" && event.level !== "error")) return;
+    const traffic = trafficAlert(event, issue);
+    if (traffic) return traffic;
     const project = numericId(event.project);
     const exception = Array.isArray(event.exception?.values) ? event.exception.values.at(-1) : undefined;
     const summary = symptom(exception?.type, exception?.value, event.metadata?.type, event.metadata?.value,
