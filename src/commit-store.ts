@@ -3,6 +3,7 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { currentMonth, nextMonth } from "./month.js";
 import { initialProjectDescriptions, initialProjectForRepository, initialTrackerSources, projectSeeds } from "./project-seeds.js";
+import type { CommitPurpose } from "./commit-purpose.js";
 
 export type CommitInput = {
   repository: string;
@@ -14,10 +15,11 @@ export type CommitInput = {
   authorLogin?: string | null;
   url: string;
   summary?: string | null;
+  purpose?: CommitPurpose | null;
 };
 
 export type Author = { id: number; name: string; github_login: string | null; hidden: number; merged_into: number | null; commits: number; last_commit: string | null; month_commits: number };
-export type CommitRow = { repository: string; sha: string; message: string; committed_at: string; url: string; summary: string | null; author_id: number; author_name: string; additions: number | null; deletions: number | null; changed_files: number | null };
+export type CommitRow = { repository: string; sha: string; message: string; committed_at: string; url: string; summary: string | null; purpose: CommitPurpose | null; author_id: number; author_name: string; additions: number | null; deletions: number | null; changed_files: number | null };
 export type Repository = { full_name: string; status: string; error: string | null; updated_at: string | null; commit_count: number };
 export type AuthorActivity = { activeDays: number; repositoryCount: number; days: { day: string; commits: number }[]; repositories: { repository: string; commits: number }[]; recent: CommitRow[] };
 export type AuthorInsight = { summary: string; evidence: string[]; generated_at: string; commit_count: number };
@@ -81,6 +83,14 @@ export class CommitStore {
       );
       CREATE TABLE IF NOT EXISTS catalog_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     `);
+    if (!(this.db.pragma("table_info(commits)") as { name: string }[]).some((column) => column.name === "purpose")) {
+      this.db.exec("ALTER TABLE commits ADD COLUMN purpose TEXT");
+    }
+    if (!(this.db.pragma("table_info(monthly_author_insights)") as { name: string }[]).some((column) => column.name === "stats_version")) {
+      this.db.exec("ALTER TABLE monthly_author_insights ADD COLUMN stats_version INTEGER NOT NULL DEFAULT 0");
+    }
+    this.db.exec(`CREATE VIEW IF NOT EXISTS product_commits AS
+      SELECT * FROM commits WHERE purpose IN ('feature', 'fix', 'refactor', 'performance')`);
     if (!(this.db.pragma("table_info(backfill)") as { name: string }[]).some((column) => column.name === "incremental")) {
       this.db.exec("ALTER TABLE backfill ADD COLUMN incremental INTEGER NOT NULL DEFAULT 0");
     }
@@ -141,7 +151,7 @@ export class CommitStore {
     const rows = this.db.prepare(`SELECT p.*, COUNT(DISTINCT pr.repository) AS repository_count,
       COUNT(c.sha) AS commits, COUNT(DISTINCT c.author_id) AS contributors, MAX(c.committed_at) AS last_commit
       FROM projects p LEFT JOIN project_repositories pr ON pr.project_id = p.id
-      LEFT JOIN commits c ON c.repository = pr.repository AND date(c.committed_at, '+3 hours') >= ? AND date(c.committed_at, '+3 hours') < ?
+      LEFT JOIN product_commits c ON c.repository = pr.repository AND date(c.committed_at, '+3 hours') >= ? AND date(c.committed_at, '+3 hours') < ?
       GROUP BY p.id ORDER BY commits DESC, p.name COLLATE NOCASE`).all(`${month}-01`, `${nextMonth(month)}-01`) as (Omit<Project, "repositories"> & { repository_count: number })[];
     const repositoryRows = this.db.prepare("SELECT project_id, repository FROM project_repositories ORDER BY repository").all() as { project_id: number; repository: string }[];
     return rows.map((row) => ({ ...row, repositories: repositoryRows.filter((entry) => entry.project_id === row.id).map((entry) => entry.repository) }));
@@ -234,15 +244,20 @@ export class CommitStore {
       const key = input.authorLogin ? `github:${input.authorLogin.toLowerCase()}` : input.authorEmail ? `email:${input.authorEmail.toLowerCase()}` : `name:${input.authorName.toLowerCase()}`;
       this.db.prepare("INSERT OR IGNORE INTO authors(identity_key, name, github_login) VALUES (?, ?, ?)").run(key, input.authorName, input.authorLogin ?? null);
       const author = this.db.prepare("SELECT id FROM authors WHERE identity_key = ?").get(key) as { id: number };
-      const result = this.db.prepare(`INSERT OR IGNORE INTO commits(repository, sha, author_id, message, committed_at, url, summary)
-        VALUES (?, ?, ?, ?, ?, ?, ?)`).run(input.repository, input.sha, author.id, input.message, input.committedAt, input.url, input.summary ?? null);
+      const result = this.db.prepare(`INSERT OR IGNORE INTO commits(repository, sha, author_id, message, committed_at, url, summary, purpose)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(input.repository, input.sha, author.id, input.message, input.committedAt, input.url, input.summary ?? null, input.purpose ?? null);
       if (input.summary) this.db.prepare("UPDATE commits SET summary = ? WHERE repository = ? AND sha = ?").run(input.summary, input.repository, input.sha);
+      if (input.purpose) this.db.prepare("UPDATE commits SET purpose = ? WHERE repository = ? AND sha = ?").run(input.purpose, input.repository, input.sha);
       return result.changes > 0;
     })();
   }
 
   setSummary(repository: string, sha: string, summary: string): void {
     this.db.prepare("UPDATE commits SET summary = ? WHERE repository = ? AND sha = ?").run(summary, repository, sha);
+  }
+
+  setAnalysis(repository: string, sha: string, summary: string, purpose: CommitPurpose): void {
+    this.db.prepare("UPDATE commits SET summary = ?, purpose = ? WHERE repository = ? AND sha = ?").run(summary, purpose, repository, sha);
   }
 
   setCommitStats(repository: string, sha: string, stats: { additions: number; deletions: number; changedFiles: number | null } | null): void {
@@ -254,7 +269,7 @@ export class CommitStore {
   }
 
   recentCommitsNeedingStats(id: number, month = currentMonth(), limit = 10): { repository: string; sha: string }[] {
-    return this.db.prepare(`SELECT recent.repository, recent.sha FROM (SELECT c.repository, c.sha FROM commits c JOIN authors a ON a.id = c.author_id
+    return this.db.prepare(`SELECT recent.repository, recent.sha FROM (SELECT c.repository, c.sha FROM product_commits c JOIN authors a ON a.id = c.author_id
       WHERE (a.id = ? OR a.merged_into = ?) AND date(c.committed_at, '+3 hours') >= ? AND date(c.committed_at, '+3 hours') < ?
       ORDER BY c.committed_at DESC LIMIT ?) recent
       LEFT JOIN commit_stats s ON s.repository = recent.repository AND s.sha = recent.sha
@@ -276,21 +291,21 @@ export class CommitStore {
     return this.db.prepare(`SELECT a.id, a.name, a.github_login, a.hidden, a.merged_into,
       COUNT(c.sha) AS commits, MAX(c.committed_at) AS last_commit,
       SUM(CASE WHEN date(c.committed_at, '+3 hours') >= ? AND date(c.committed_at, '+3 hours') < ? THEN 1 ELSE 0 END) AS month_commits
-      FROM authors a LEFT JOIN commits c ON c.author_id = a.id
+      FROM authors a LEFT JOIN product_commits c ON c.author_id = a.id
       GROUP BY a.id ORDER BY month_commits DESC, a.name`).all(`${month}-01`, `${next}-01`) as Author[];
   }
 
   authorActivity(id: number, month = currentMonth()): AuthorActivity {
     const where = "(a.id = ? OR a.merged_into = ?) AND date(c.committed_at, '+3 hours') >= ? AND date(c.committed_at, '+3 hours') < ?";
     const args = [id, id, `${month}-01`, `${nextMonth(month)}-01`];
-    const days = this.db.prepare(`SELECT date(c.committed_at, '+3 hours') AS day, COUNT(*) AS commits FROM commits c JOIN authors a ON a.id = c.author_id WHERE ${where} GROUP BY day ORDER BY day`).all(...args) as { day: string; commits: number }[];
-    const repositories = this.db.prepare(`SELECT c.repository, COUNT(*) AS commits FROM commits c JOIN authors a ON a.id = c.author_id WHERE ${where} GROUP BY c.repository ORDER BY commits DESC, c.repository`).all(...args) as { repository: string; commits: number }[];
-    const recent = this.db.prepare(`SELECT c.*, a.name AS author_name, s.additions, s.deletions, s.changed_files FROM commits c JOIN authors a ON a.id = c.author_id LEFT JOIN commit_stats s ON s.repository = c.repository AND s.sha = c.sha WHERE ${where} ORDER BY c.committed_at DESC LIMIT 500`).all(...args) as CommitRow[];
+    const days = this.db.prepare(`SELECT date(c.committed_at, '+3 hours') AS day, COUNT(*) AS commits FROM product_commits c JOIN authors a ON a.id = c.author_id WHERE ${where} GROUP BY day ORDER BY day`).all(...args) as { day: string; commits: number }[];
+    const repositories = this.db.prepare(`SELECT c.repository, COUNT(*) AS commits FROM product_commits c JOIN authors a ON a.id = c.author_id WHERE ${where} GROUP BY c.repository ORDER BY commits DESC, c.repository`).all(...args) as { repository: string; commits: number }[];
+    const recent = this.db.prepare(`SELECT c.*, a.name AS author_name, s.additions, s.deletions, s.changed_files FROM product_commits c JOIN authors a ON a.id = c.author_id LEFT JOIN commit_stats s ON s.repository = c.repository AND s.sha = c.sha WHERE ${where} ORDER BY c.committed_at DESC LIMIT 500`).all(...args) as CommitRow[];
     return { activeDays: days.length, repositoryCount: repositories.length, days, repositories, recent };
   }
 
   authorInsight(id: number, month = currentMonth()): AuthorInsight | undefined {
-    const row = this.db.prepare("SELECT summary, evidence, generated_at, commit_count FROM monthly_author_insights WHERE author_id = ? AND month = ?").get(id, month) as { summary: string; evidence: string; generated_at: string; commit_count: number } | undefined;
+    const row = this.db.prepare("SELECT summary, evidence, generated_at, commit_count FROM monthly_author_insights WHERE author_id = ? AND month = ? AND stats_version = 1").get(id, month) as { summary: string; evidence: string; generated_at: string; commit_count: number } | undefined;
     return row ? { ...row, evidence: JSON.parse(row.evidence) as string[] } : undefined;
   }
 
@@ -300,8 +315,8 @@ export class CommitStore {
   }
 
   saveAuthorInsight(id: number, month: string, summary: string, evidence: string[], commitCount: number): void {
-    this.db.prepare(`INSERT INTO monthly_author_insights(author_id, month, summary, evidence, generated_at, commit_count) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?)
-      ON CONFLICT(author_id, month) DO UPDATE SET summary = excluded.summary, evidence = excluded.evidence, generated_at = excluded.generated_at, commit_count = excluded.commit_count`)
+    this.db.prepare(`INSERT INTO monthly_author_insights(author_id, month, summary, evidence, generated_at, commit_count, stats_version) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'), ?, 1)
+      ON CONFLICT(author_id, month) DO UPDATE SET summary = excluded.summary, evidence = excluded.evidence, generated_at = excluded.generated_at, commit_count = excluded.commit_count, stats_version = 1`)
       .run(id, month, summary, JSON.stringify(evidence), commitCount);
   }
 
@@ -334,14 +349,14 @@ export class CommitStore {
   }
 
   trend(month: string): { day: string; commits: number }[] {
-    return this.db.prepare(`SELECT date(c.committed_at, '+3 hours') AS day, COUNT(*) AS commits FROM commits c
+    return this.db.prepare(`SELECT date(c.committed_at, '+3 hours') AS day, COUNT(*) AS commits FROM product_commits c
       JOIN authors a ON a.id = c.author_id LEFT JOIN authors root ON root.id = a.merged_into
       WHERE date(c.committed_at, '+3 hours') >= ? AND date(c.committed_at, '+3 hours') < ? AND COALESCE(root.hidden, a.hidden) = 0
       GROUP BY day ORDER BY day`).all(`${month}-01`, `${nextMonth(month)}-01`) as { day: string; commits: number }[];
   }
 
   weekdays(): { weekday: number; commits: number }[] {
-    return this.db.prepare("SELECT CAST(strftime('%w', c.committed_at, '+3 hours') AS INTEGER) AS weekday, COUNT(*) AS commits FROM commits c JOIN authors a ON a.id = c.author_id LEFT JOIN authors root ON root.id = a.merged_into WHERE COALESCE(root.hidden, a.hidden) = 0 GROUP BY weekday ORDER BY weekday").all() as { weekday: number; commits: number }[];
+    return this.db.prepare("SELECT CAST(strftime('%w', c.committed_at, '+3 hours') AS INTEGER) AS weekday, COUNT(*) AS commits FROM product_commits c JOIN authors a ON a.id = c.author_id LEFT JOIN authors root ON root.id = a.merged_into WHERE COALESCE(root.hidden, a.hidden) = 0 GROUP BY weekday ORDER BY weekday").all() as { weekday: number; commits: number }[];
   }
 
   setHidden(id: number, hidden: boolean): void {

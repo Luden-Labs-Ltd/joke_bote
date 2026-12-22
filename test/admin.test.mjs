@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
 import { randomBytes, scryptSync } from "node:crypto";
+import Database from "better-sqlite3";
 import { CommitStore } from "../dist/commit-store.js";
 import { handleAdmin } from "../dist/admin.js";
 import { runHistory } from "../dist/github-history.js";
@@ -15,7 +16,7 @@ test("calendar months include their own first and last days in Minsk", () => {
   const folder = mkdtempSync(join(tmpdir(), "manager-month-"));
   try {
     const store = new CommitStore(join(folder, "commits.sqlite"));
-    const insert = (sha, date) => store.upsertCommit({ repository: "org/app", sha: sha.repeat(40), message: sha, committedAt: date, authorName: "Alice", authorLogin: "alice", url: `https://github.com/org/app/commit/${sha}` });
+    const insert = (sha, date) => store.upsertCommit({ purpose: "feature", repository: "org/app", sha: sha.repeat(40), message: sha, committedAt: date, authorName: "Alice", authorLogin: "alice", url: `https://github.com/org/app/commit/${sha}` });
     insert("a", "2026-10-31T20:59:59Z");
     insert("b", "2026-10-31T21:00:00Z");
     insert("c", "2026-11-30T20:59:59Z");
@@ -34,12 +35,62 @@ test("calendar months include their own first and last days in Minsk", () => {
   } finally { rmSync(folder, { recursive: true, force: true }); }
 });
 
+test("statistics include only verified product changes while preserving full history", () => {
+  const folder = mkdtempSync(join(tmpdir(), "manager-product-stats-"));
+  try {
+    const store = new CommitStore(join(folder, "commits.sqlite"));
+    const month = "2026-11";
+    const purposes = ["feature", "fix", "refactor", "performance", "maintenance", "tests", "docs", "tests_docs", "unknown", null];
+    for (const [index, purpose] of purposes.entries()) {
+      const sha = String.fromCharCode(97 + index).repeat(40);
+      store.upsertCommit({ repository: "org/app", sha, message: `Change ${index}`, committedAt: "2026-11-14T12:00:00Z", authorName: "Alice", authorLogin: "alice", url: `https://github.com/org/app/commit/${sha}`, purpose });
+    }
+    const projectId = store.createProject("App");
+    store.assignRepository("org/app", projectId);
+    const id = store.authors(month)[0].id;
+    assert.equal(store.authors(month)[0].month_commits, 4);
+    assert.equal(store.authorActivity(id, month).recent.length, 4);
+    assert.equal(store.projects(month).find((project) => project.id === projectId)?.commits, 4);
+    assert.equal(store.trend(month).reduce((sum, row) => sum + row.commits, 0), 4);
+    assert.equal(store.commits({ author: id }).length, purposes.length);
+    store.setAnalysis("org/app", "f".repeat(40), "Добавлена возможность поиска.", "feature");
+    assert.equal(store.authors(month)[0].month_commits, 5);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("legacy databases migrate without treating unclassified commits as product work", () => {
+  const folder = mkdtempSync(join(tmpdir(), "manager-stats-migration-"));
+  const path = join(folder, "commits.sqlite");
+  try {
+    const legacy = new Database(path);
+    legacy.exec(`CREATE TABLE authors (id INTEGER PRIMARY KEY, identity_key TEXT UNIQUE NOT NULL, name TEXT NOT NULL, github_login TEXT, hidden INTEGER NOT NULL DEFAULT 0, merged_into INTEGER);
+      CREATE TABLE repositories (full_name TEXT PRIMARY KEY, status TEXT NOT NULL DEFAULT 'pending', error TEXT, updated_at TEXT);
+      CREATE TABLE commits (repository TEXT NOT NULL, sha TEXT NOT NULL, author_id INTEGER NOT NULL, message TEXT NOT NULL, committed_at TEXT NOT NULL, url TEXT NOT NULL, summary TEXT, PRIMARY KEY(repository, sha));
+      CREATE TABLE monthly_author_insights (author_id INTEGER NOT NULL, month TEXT NOT NULL, summary TEXT NOT NULL, evidence TEXT NOT NULL, generated_at TEXT NOT NULL, commit_count INTEGER NOT NULL, PRIMARY KEY(author_id, month));
+      INSERT INTO authors(id, identity_key, name) VALUES (1, 'github:alice', 'Alice');
+      INSERT INTO repositories(full_name) VALUES ('org/app');
+      INSERT INTO commits(repository, sha, author_id, message, committed_at, url, summary) VALUES ('org/app', '${"a".repeat(40)}', 1, 'Old commit', '2026-11-14T12:00:00Z', 'https://github.com/org/app/commit/a', 'Old summary');
+      INSERT INTO monthly_author_insights(author_id, month, summary, evidence, generated_at, commit_count) VALUES (1, '2026-11', 'Old insight', '[]', '2026-11-14T12:00:00Z', 1);`);
+    legacy.close();
+    const store = new CommitStore(path);
+    assert.equal(store.authors("2026-11")[0].month_commits, 0);
+    assert.equal(store.commits({ author: 1 }).length, 1);
+    assert.equal(store.authorInsight(1, "2026-11"), undefined);
+    store.setAnalysis("org/app", "a".repeat(40), "Исправлено чтение данных.", "fix");
+    assert.equal(store.authors("2026-11")[0].month_commits, 1);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("product catalog groups repositories, keeps tracker-only projects and publishes reviewed drafts", () => {
   const folder = mkdtempSync(join(tmpdir(), "manager-projects-"));
   try {
     const path = join(folder, "commits.sqlite");
     const store = new CommitStore(path);
-    const insert = (repository, sha) => store.upsertCommit({ repository, sha: sha.repeat(40), message: "Change", committedAt: "2026-11-14T12:00:00Z", authorName: "Alice", authorLogin: "alice", url: `https://github.com/${repository}/commit/${sha}` });
+    const insert = (repository, sha) => store.upsertCommit({ purpose: "feature", repository, sha: sha.repeat(40), message: "Change", committedAt: "2026-11-14T12:00:00Z", authorName: "Alice", authorLogin: "alice", url: `https://github.com/${repository}/commit/${sha}` });
     insert("org/voice-api", "a");
     insert("org/voice-student", "b");
     insert("org/unmatched", "c");
@@ -92,12 +143,12 @@ test("commit storage deduplicates pushes, keeps authors and aggregates merged au
   const folder = mkdtempSync(join(tmpdir(), "manager-bot-"));
   try {
     const store = new CommitStore(join(folder, "commits.sqlite"));
-    const first = { repository: "Luden-Labs-Ltd/app", sha: "a".repeat(40), message: "First", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: "https://github.com/Luden-Labs-Ltd/app/commit/a" };
+    const first = { purpose: "feature", repository: "Luden-Labs-Ltd/app", sha: "a".repeat(40), message: "First", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: "https://github.com/Luden-Labs-Ltd/app/commit/a" };
     assert.equal(store.upsertCommit(first), true);
     assert.equal(store.upsertCommit(first), false);
     assert.equal(store.markWebhookSeen(first.repository, first.sha), true);
     assert.equal(store.markWebhookSeen(first.repository, first.sha), false);
-    store.upsertCommit({ ...first, sha: "b".repeat(40), authorName: "Alice Work", authorLogin: "alice-work" });
+    store.upsertCommit({ purpose: "feature", ...first, sha: "b".repeat(40), authorName: "Alice Work", authorLogin: "alice-work" });
     const authors = store.authors();
     assert.equal(authors.length, 2);
     store.mergeAuthor(authors[1].id, authors[0].id);
@@ -106,7 +157,7 @@ test("commit storage deduplicates pushes, keeps authors and aggregates merged au
     assert.equal(store.trend(new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 7)).reduce((sum, row) => sum + row.commits, 0), 0);
     store.unmergeAuthor(authors[1].id);
     assert.equal(store.authors().find((author) => author.id === authors[1].id).merged_into, null);
-    store.upsertCommit({ ...first, sha: "f".repeat(40), authorName: "Alice Home", authorLogin: "alice-home" });
+    store.upsertCommit({ purpose: "feature", ...first, sha: "f".repeat(40), authorName: "Alice Home", authorLogin: "alice-home" });
     const third = store.authors().find((author) => author.github_login === "alice-home");
     store.mergeAuthor(third.id, authors[1].id);
     store.mergeAuthor(authors[1].id, authors[0].id);
@@ -121,7 +172,7 @@ test("admin requires login and CSRF for changes", async () => {
   const salt = randomBytes(16);
   const config = { email: "admin@example.com", passwordHash: `${salt.toString("hex")}:${scryptSync("test-password", salt, 64).toString("hex")}`, sessionSecret: randomBytes(32).toString("hex") };
   const store = new CommitStore(join(folder, "commits.sqlite"));
-  store.upsertCommit({ repository: "Luden-Labs-Ltd/app", sha: "c".repeat(40), message: "A commit", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: "https://github.com/Luden-Labs-Ltd/app/commit/c" });
+  store.upsertCommit({ purpose: "feature", repository: "Luden-Labs-Ltd/app", sha: "c".repeat(40), message: "A commit", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: "https://github.com/Luden-Labs-Ltd/app/commit/c" });
   const server = createServer((request, response) => { void handleAdmin(request, response, store, config); });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -197,7 +248,7 @@ test("history reconciles a changed branch even when the newest webhook commit is
     await runHistory(store, "token", "org");
     assert.equal(store.commits({}).length, 1);
     currentHead = headSha;
-    store.upsertCommit({ repository: "org/app", sha: headSha, message: "webhook", committedAt: "2026-11-03T12:00:00Z", authorName: "Alice", authorLogin: "alice", url: `https://github.com/org/app/commit/${headSha}` });
+    store.upsertCommit({ purpose: "feature", repository: "org/app", sha: headSha, message: "webhook", committedAt: "2026-11-03T12:00:00Z", authorName: "Alice", authorLogin: "alice", url: `https://github.com/org/app/commit/${headSha}` });
     await runHistory(store, "token", "org");
     assert.equal(store.commits({}).length, 3);
     assert.equal(store.branches()[0].status, "complete");
@@ -235,12 +286,13 @@ test("dashboard ranks merged authors and profile counts active days and projects
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     const now = new Date().toISOString();
-    const insert = (sha, name, login, repository, message = `${name} change`) => store.upsertCommit({ repository, sha: sha.repeat(40), message, committedAt: now, authorName: name, authorLogin: login, url: `https://github.com/${repository}/commit/${sha}` });
+    const insert = (sha, name, login, repository, message = `${name} change`) => store.upsertCommit({ purpose: "feature", repository, sha: sha.repeat(40), message, committedAt: now, authorName: name, authorLogin: login, url: `https://github.com/${repository}/commit/${sha}` });
     insert("a", "Alice", "alice", "org/app");
     insert("b", "Alice Work", "alice-work", "org/api");
     insert("e", "Alice Work", "alice-work", "org/api", "Refactor auth\n\nUpdated token validation");
     insert("c", "Bob", "bob", "org/other");
     insert("d", "Hidden Bot", "bot", "org/app");
+    store.upsertCommit({ repository: "org/api", sha: "f".repeat(40), message: "Docs only", committedAt: now, authorName: "Alice Work", authorLogin: "alice-work", url: "https://github.com/org/api/commit/f", purpose: "docs" });
     store.setSummary("org/api", "b".repeat(40), "Изменена авторизация проекта.");
     store.setCommitStats("org/api", "b".repeat(40), { additions: 42, deletions: 7, changedFiles: 3 });
     const people = store.authors();
@@ -259,6 +311,7 @@ test("dashboard ranks merged authors and profile counts active days and projects
     const base = `http://127.0.0.1:${server.address().port}`;
     const home = await (await fetch(`${base}/admin`, { headers: { Cookie: signed } })).text();
     assert.match(home, /Топ сотрудников/);
+    assert.match(home, /Изменений продукта/);
     assert.match(home, /1 активный день/);
     assert.ok(home.indexOf("Alice</strong>") < home.indexOf("Bob</strong>"));
     assert.doesNotMatch(home, /Hidden Bot/);
@@ -269,11 +322,13 @@ test("dashboard ranks merged authors and profile counts active days and projects
     assert.match(profile, new RegExp(`/admin/commits\\?author=${alice.id}&amp;from=\\d{4}-\\d{2}-\\d{2}&amp;to=\\d{4}-\\d{2}-\\d{2}`));
     assert.match(profile, /3 файла · <span>\+42<\/span> \/ <span>−7<\/span> строк/);
     assert.match(profile, /Updated token validation/);
+    assert.doesNotMatch(profile, /Docs only/);
     assert.match(profile, new RegExp(`/admin/commits\\?author=${alice.id}&amp;repository=org%2Fapi`));
     const historyResponse = await fetch(`${base}/admin/commits?author=${alice.id}&repository=org%2Fapi`, { headers: { Cookie: signed } });
     const history = await historyResponse.text();
     assert.match(history, /Изменена авторизация проекта/);
     assert.match(history, /Updated token validation/);
+    assert.match(history, /Docs only/);
     assert.match(history, /\+42/);
     assert.match(history, /<option value="org\/api" selected>/);
     assert.match(history, /<option value="org\/app"/);
@@ -291,7 +346,7 @@ test("failed insight generation leaves the saved summary intact", async () => {
   const store = new CommitStore(join(folder, "commits.sqlite"));
   const originalFetch = globalThis.fetch;
   try {
-    store.upsertCommit({ repository: "org/app", sha: "e".repeat(40), message: "Fix auth", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: "https://github.com/org/app/commit/e" });
+    store.upsertCommit({ purpose: "feature", repository: "org/app", sha: "e".repeat(40), message: "Fix auth", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: "https://github.com/org/app/commit/e" });
     const id = store.authors()[0].id;
     store.saveAuthorInsight(id, new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 7), "Предыдущий итог", ["e".repeat(40)], 1);
     globalThis.fetch = async () => new Response("failure", { status: 503 });
@@ -308,8 +363,8 @@ test("employee profile loads and caches size of historical commits", async () =>
   const store = new CommitStore(join(folder, "commits.sqlite"));
   const config = { email: "admin@example.com", passwordHash: "unused:unused", sessionSecret: randomBytes(32).toString("hex"), githubApiToken: "fake-token" };
   const sha = "a".repeat(40);
-  store.upsertCommit({ repository: "org/app", sha, message: "Fix search\n\nHandle empty results", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: `https://github.com/org/app/commit/${sha}` });
-  store.upsertCommit({ repository: "org/app", sha: "b".repeat(40), message: "Old release", committedAt: new Date(Date.now() - 40 * 86_400_000).toISOString(), authorName: "Alice", authorLogin: "alice", url: `https://github.com/org/app/commit/${"b".repeat(40)}` });
+  store.upsertCommit({ purpose: "feature", repository: "org/app", sha, message: "Fix search\n\nHandle empty results", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: `https://github.com/org/app/commit/${sha}` });
+  store.upsertCommit({ purpose: "feature", repository: "org/app", sha: "b".repeat(40), message: "Old release", committedAt: new Date(Date.now() - 40 * 86_400_000).toISOString(), authorName: "Alice", authorLogin: "alice", url: `https://github.com/org/app/commit/${"b".repeat(40)}` });
   const server = createServer((request, response) => { void handleAdmin(request, response, store, config); });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const originalFetch = globalThis.fetch;
@@ -349,7 +404,7 @@ test("insight accepts only evidence from supplied commits", async () => {
   const originalFetch = globalThis.fetch;
   try {
     const sha = "f".repeat(40);
-    store.upsertCommit({ repository: "org/app", sha, message: "Fix auth", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: "https://github.com/org/app/commit/f" });
+    store.upsertCommit({ purpose: "feature", repository: "org/app", sha, message: "Fix auth", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: "https://github.com/org/app/commit/f" });
     globalThis.fetch = async (_url, options) => {
       const request = JSON.parse(options.body);
       assert.match(request.contents[0].parts[0].text, /Не оценивай эффективность/);

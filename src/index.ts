@@ -547,7 +547,7 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     const kind = classifyCommitFiles(files, apiFilesComplete || Boolean(webhookFiles));
     if (!apiFilesComplete) details.files = files;
     const analysis = await summarizeGitHubCommit(payload, commit, details, kind);
-    commitStore.setSummary(payload.repository.full_name, commit.id, analysis.summary);
+    commitStore.setAnalysis(payload.repository.full_name, commit.id, analysis.summary, analysis.purpose);
     return formatGitHubCommitMessage(payload, commit, analysis);
   }));
   const results = await Promise.allSettled(
