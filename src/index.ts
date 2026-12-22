@@ -6,6 +6,7 @@ import type { IncomingMessage } from "node:http";
 import { dirname } from "node:path";
 import { Context, Markup, Telegraf } from "telegraf";
 import { captureException, initSentry } from "./sentry.js";
+import { SentryAlerts } from "./sentry-alerts.js";
 import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
@@ -424,13 +425,48 @@ async function initializeManagerBot(): Promise<void> {
   startGitHubHistory(commitStore, githubApiToken, githubOrganization);
 }
 
-startGitHubWebhookServer();
+const sentryAlerts = startSentryAlerts();
+startWebhookServer();
+
+function startSentryAlerts(): SentryAlerts | undefined {
+  const secret = process.env.SENTRY_WEBHOOK_SECRET?.trim();
+  const chats = parseChatIds(process.env.SENTRY_ALERT_CHAT_IDS);
+  if (!secret && !chats.size) return;
+  if (!secret || !chats.size) {
+    console.warn("Sentry alerts disabled: missing secret or destination");
+    return;
+  }
+  try {
+    const alerts = new SentryAlerts(`${persistentStateDirectory}/sentry-alerts.sqlite`, secret, chats);
+    const flush = () => alerts.flush((chat, text) =>
+      bot.telegram.sendMessage(chat, text, { link_preview_options: { is_disabled: true } }),
+    ).catch(() => console.error("Sentry alert queue unavailable"));
+    setInterval(flush, 10_000);
+    void flush();
+    return alerts;
+  } catch {
+    console.error("Sentry alerts disabled: cannot open queue");
+  }
+}
 
 process.once("SIGINT", () => bot.stop("SIGINT"));
 process.once("SIGTERM", () => bot.stop("SIGTERM"));
 
-function startGitHubWebhookServer(): void {
+function startWebhookServer(): void {
   createServer(async (request, response) => {
+    if (request.method === "POST" && request.url === "/webhooks/sentry") {
+      if (!sentryAlerts) {
+        response.writeHead(503).end();
+        return;
+      }
+      try {
+        const body = await readRequestBody(request);
+        response.writeHead(sentryAlerts.receive(request.headers, body)).end();
+      } catch {
+        response.writeHead(503).end();
+      }
+      return;
+    }
     try {
       if (await handleAdmin(request, response, commitStore, { email: adminEmail, passwordHash: adminPasswordHash, sessionSecret: adminSessionSecret, geminiApiKey, geminiModel: githubCommitModel, githubApiToken })) return;
     } catch (error) {
