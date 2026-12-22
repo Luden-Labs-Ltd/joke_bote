@@ -98,6 +98,20 @@ test("large test patches do not hide a smaller product change from purpose analy
   assert.equal(formatCodeDiff([{ filename: "src/large.ts", patch: "+".repeat(81_000) }]).length, 80_000);
 });
 
+test("large code diff keeps every changed line when context alone exceeds the limit", () => {
+  const context = Array.from({ length: 1500 }, (_, index) => ` ${index.toString().padStart(4, "0")}: unchanged context that helps locate the edited section`).join("\n");
+  const files = [
+    { filename: "src/first.ts", patch: `@@ -1,2 +1,2 @@\n${context}\n-old behavior\n+new behavior` },
+    { filename: "src/last.ts", patch: "@@ -1 +1 @@\n-old ending\n+new ending" },
+  ];
+  const result = formatCodeDiff(files);
+  assert.ok(result.length < 80_000);
+  assert.match(result, /Файл: src\/first\.ts/);
+  assert.match(result, /\+new behavior/);
+  assert.match(result, /Файл: src\/last\.ts/);
+  assert.match(result, /\+new ending/);
+});
+
 test("uses a complete webhook file list when the private GitHub diff is unavailable", () => {
   const files = filesFromWebhook({ added: [], modified: ["backend/src/auth/sign-in-email.ts", "backend/src/auth/email-otp.service.spec.ts"], removed: ["docs/status.md"] });
   assert.equal(classifyCommitFiles(files, Boolean(files)), "mixed");

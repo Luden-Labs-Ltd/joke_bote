@@ -633,9 +633,11 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
     return { purpose: "unknown", summary: summarizeUnverifiedDiff(changeDetails.files) };
   }
   if (!changeDetails.files?.some((file) => file.patch)
-    || changeDetails.files.some((file) => fileKind(file.filename) === "code" && !file.patch)
-    || formatCodeDiff(changeDetails.files).length >= 80_000) {
+    || changeDetails.files.some((file) => fileKind(file.filename) === "code" && !file.patch)) {
     return { purpose: "unknown", summary: summarizeUnverifiedDiff(changeDetails.files) };
+  }
+  if (formatCodeDiff(changeDetails.files).length >= 80_000) {
+    return { purpose: "unknown", summary: "Изменённый код не поместился в лимит анализа; проверьте diff по ссылке на коммит." };
   }
   if (!hasGeminiAccess()) {
     return { purpose: "unknown", summary: "Описание недоступно; проверьте изменения по ссылке на коммит." };

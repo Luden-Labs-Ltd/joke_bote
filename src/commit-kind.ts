@@ -25,11 +25,11 @@ export function fileKind(filename: string): FileKind {
 }
 
 export function formatCodeDiff(files: { filename: string; patch?: string }[] | undefined): string {
-  return (files ?? [])
-    .filter((file) => fileKind(file.filename) === "code" && file.patch)
-    .map((file) => `Файл: ${file.filename}\n${file.patch}`)
-    .join("\n\n")
-    .slice(0, 80_000);
+  const codeFiles = (files ?? []).filter((file) => fileKind(file.filename) === "code" && file.patch);
+  const full = codeFiles.map((file) => `Файл: ${file.filename}\n${file.patch}`).join("\n\n");
+  if (full.length < 80_000) return full;
+  const compact = codeFiles.map((file) => `Файл: ${file.filename}\n${file.patch!.split("\n").filter((line) => !line.startsWith(" ")).join("\n")}`).join("\n\n");
+  return compact.length < 80_000 ? compact : compact.slice(0, 80_000);
 }
 
 export function filesFromWebhook(commit: WebhookCommitFiles): { filename: string }[] | undefined {
