@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
 import { commitPurposeLabel, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
 import { generateAuthorInsight } from "../dist/author-insight.js";
 
@@ -110,6 +110,19 @@ test("large code diff keeps every changed line when context alone exceeds the li
   assert.match(result, /\+new behavior/);
   assert.match(result, /Файл: src\/last\.ts/);
   assert.match(result, /\+new ending/);
+});
+
+test("QA runtime changes remain visible to the summary without treating QA tests as product code", () => {
+  const files = [
+    { filename: "apps/backend/.env.example", patch: "+QA_PUBLIC_DEMO=false" },
+    { filename: "apps/backend/qa/fixtures.cjs", patch: "@@ -1 +1 @@\n-  http.use(requireOperator);\n+  if (publicDemo) http.get('/qa/media/lesson2-demo.mp4', serveFilm);" },
+    { filename: "apps/backend/qa/fixtures.test.cjs", patch: "+public demo test" },
+    { filename: "docs/development/lesson-2-qa.md", patch: "+public role picker" },
+  ];
+  assert.equal(classifyCommitFiles(files), "mixed");
+  assert.equal(formatCodeDiff(files), "Файл: apps/backend/.env.example\n+QA_PUBLIC_DEMO=false");
+  assert.match(formatQaRuntimeDiff(files), /publicDemo.*serveFilm/);
+  assert.doesNotMatch(formatQaRuntimeDiff(files), /public demo test/);
 });
 
 test("uses a complete webhook file list when the private GitHub diff is unavailable", () => {

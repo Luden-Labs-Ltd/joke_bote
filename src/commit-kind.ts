@@ -32,6 +32,16 @@ export function formatCodeDiff(files: { filename: string; patch?: string }[] | u
   return compact.length < 80_000 ? compact : compact.slice(0, 80_000);
 }
 
+export function formatQaRuntimeDiff(files: { filename: string; patch?: string }[] | undefined): string {
+  const full = (files ?? [])
+    .filter((file) => /(^|\/)qa\/.*\.[cm]?[jt]sx?$/.test(file.filename.toLowerCase())
+      && !/(^|[._-])(test|spec)([._-]|$)/.test(file.filename.toLowerCase().split("/").at(-1) ?? "")
+      && file.patch)
+    .map((file) => `Файл: ${file.filename}\n${file.patch!.split("\n").filter((line) => !line.startsWith(" ")).join("\n")}`)
+    .join("\n\n");
+  return full.length <= 8_000 ? full : `${full.slice(0, 7_950)}\n[Остальной diff QA-стенда не передан]`;
+}
+
 export function filesFromWebhook(commit: WebhookCommitFiles): { filename: string }[] | undefined {
   if (![commit.added, commit.modified, commit.removed].every(Array.isArray)) return undefined;
   const paths = [...commit.added!, ...commit.modified!, ...commit.removed!];
