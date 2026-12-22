@@ -463,8 +463,8 @@ process.once("SIGTERM", () => bot.stop("SIGTERM"));
 
 function startWebhookServer(): void {
   createServer(async (request, response) => {
-    if (request.method === "POST" && (request.url === "/webhooks/sentry" || request.url === "/webhooks/railway")) {
-      const alerts = request.url === "/webhooks/sentry" ? sentryAlerts : railwayAlerts;
+    if (request.method === "POST" && (request.url === "/webhooks/sentry" || request.url === "/webhooks/traffic" || request.url === "/webhooks/railway")) {
+      const alerts = request.url === "/webhooks/railway" ? railwayAlerts : sentryAlerts;
       if (!alerts) {
         response.writeHead(503).end();
         return;
@@ -473,7 +473,7 @@ function startWebhookServer(): void {
         const body = await readRequestBody(request);
         const status = alerts instanceof RailwayAlerts
           ? alerts.receiveRailway(request.headers["x-webhook-secret"], body)
-          : alerts.receive(request.headers, body);
+          : request.url === "/webhooks/traffic" ? alerts.receiveTraffic(request.headers, body) : alerts.receive(request.headers, body);
         response.writeHead(status).end();
       } catch {
         response.writeHead(503).end();

@@ -76,7 +76,7 @@ function trafficAlert(event: {message?:unknown;title?:unknown;logentry?:{formatt
     new Date().toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})+" МСК",
     `За интервал до 60 с: запросов ${total}, источников ${count==="4096"?"≥":""}${count}, отказов ${denied}.`,
     source!=="-"&&`Источник #${source} · ${hits} ${kind==="auth"?"отказов":"запросов"}`,
-    `https://ludenlabs.sentry.io/issues/${issue}/`
+    issue && `https://ludenlabs.sentry.io/issues/${issue}/`
   ].filter(Boolean).join("\n")};
 }
 
@@ -127,6 +127,29 @@ function parseAlert(resource: string, body: Buffer): Alert | undefined {
 export class SentryAlerts extends AlertQueue {
   constructor(file: string, private readonly secret: string, chats: Set<number>) {
     super(file, chats);
+  }
+
+  receiveTraffic(headers: IncomingHttpHeaders, body: Buffer, now = Date.now()): number {
+    const signature = headers["x-traffic-signature"];
+    const master = process.env.TRAFFIC_SIGNING_ROOT;
+    if (!master || !process.env.TRAFFIC_ORIGINS) return 503;
+    if (typeof signature !== "string" || !/^[a-f0-9]{64}$/.test(signature)) return 401;
+    if (body.length > 512) return 413;
+    try {
+      const { origin, time, message } = JSON.parse(body.toString("utf8"));
+      if (typeof origin !== "string" || !Number.isSafeInteger(time) || Math.abs(time - now) > 120000) return 401;
+      const key = createHmac("sha256", master).update("traffic-v1/" + origin).digest("hex");
+      const expected = createHmac("sha256", key).update(body).digest();
+      if (!timingSafeEqual(expected, Buffer.from(signature, "hex"))) return 401;
+      const registry = JSON.parse(process.env.TRAFFIC_ORIGINS);
+      if (!Object.hasOwn(registry, origin)) return 403;
+      const [traffic_project, traffic_service, traffic_environment] = registry[origin];
+      const alert = trafficAlert({ message, tags: { traffic_project, traffic_service, traffic_environment } }, "");
+      if (!alert) return 400;
+      return this.enqueue(alert, now);
+    } catch {
+      return 400;
+    }
   }
 
   receive(headers: IncomingHttpHeaders, body: Buffer, now = Date.now()): number {

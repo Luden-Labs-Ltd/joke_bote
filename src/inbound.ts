@@ -87,6 +87,35 @@ export class TrafficMeter {
 }
 
 export async function sendSignal(signal: TrafficSignal, env = process.env) {
+  const key = env.TRAFFIC_SIGNING_KEY;
+  const serviceId = env.RAILWAY_SERVICE_ID;
+  const environmentId = env.RAILWAY_ENVIRONMENT_ID;
+  if (key && serviceId && environmentId) {
+    const { kind, requests, sources, denied, hits, source } = signal;
+    const payload = JSON.stringify({
+      origin: serviceId + "/" + environmentId,
+      time: Date.now(),
+      message: `LLTraffic1 ${kind} ${requests} ${sources} ${denied} ${hits} ${source}`,
+    });
+    const signature = createHmac("sha256", key).update(payload).digest("hex");
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await fetch("https://managerltd-production.up.railway.app/webhooks/traffic", {
+          method: "POST",
+          redirect: "error",
+          signal: AbortSignal.timeout(4000),
+          headers: { "Content-Type": "application/json", "X-Traffic-Signature": signature },
+          body: payload,
+        });
+        await response.body?.cancel();
+        if (response.ok) return true;
+        if (response.status < 500) return false;
+      } catch {
+        // Reuse the signed payload. The receiver deduplicates retries.
+      }
+    }
+    return false;
+  }
   const dsn = env.TRAFFIC_SENTRY_DSN || env.SENTRY_DSN;
   if (!dsn) return false;
   const u = new URL(dsn);
@@ -129,7 +158,7 @@ export async function sendSignal(signal: TrafficSignal, env = process.env) {
 
 if (
   process.env.RAILWAY_SERVICE_ID &&
-  (process.env.TRAFFIC_SENTRY_DSN || process.env.SENTRY_DSN) &&
+  (process.env.TRAFFIC_SIGNING_KEY || process.env.TRAFFIC_SENTRY_DSN || process.env.SENTRY_DSN) &&
   process.env.TRAFFIC_ALERTS_DISABLED !== "1"
 ) {
   const meter = new TrafficMeter(

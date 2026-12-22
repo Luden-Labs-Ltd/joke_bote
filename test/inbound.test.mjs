@@ -64,3 +64,23 @@ test("trusted traffic event shows only sanitized counters and test label", async
   assert.match(sent[0], /ТЕСТОВЫЙ/);
   assert.doesNotMatch(sent[0], /private/);
 });
+test("direct signed messages require registered origin, freshness and valid MAC",async()=>{
+ const q=new SentryAlerts(":memory:","abc",new Set([1]));
+ process.env.TRAFFIC_SIGNING_ROOT="fixture";
+ process.env.TRAFFIC_ORIGINS=JSON.stringify({"s/e":["Demo","api","qa"]});
+ const key=createHmac("sha256","fixture").update("traffic-v1/s/e").digest("hex");
+ const time=Date.now();
+ const body=Buffer.from(JSON.stringify({origin:"s/e",time,message:"LLTraffic1 test 10 1 0 0 -"}));
+ const h={"x-traffic-signature":createHmac("sha256",key).update(body).digest("hex")};
+ assert.equal(q.receiveTraffic(h,body,time+130000),401);
+ assert.equal(q.receiveTraffic(h,Buffer.concat([body,Buffer.from(" ")])),401);
+ for(let n=0;n<2;n++)assert.equal(q.receiveTraffic(h,body),202);
+ const delivered=[];
+ await q.flush(async(_,s)=>delivered.push(s));
+ assert.equal(delivered.length,1);
+ assert.match(delivered[0],/ТЕСТОВЫЙ СТЕНД/);
+ assert.doesNotMatch(delivered[0],/https/);
+ q.close();
+ delete process.env.TRAFFIC_SIGNING_ROOT;
+ delete process.env.TRAFFIC_ORIGINS;
+});

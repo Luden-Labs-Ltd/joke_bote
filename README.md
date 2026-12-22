@@ -99,3 +99,13 @@ MEETING_URL=https://meet.google.com/abc-defg-hij
 Интервалы по 60 секунд для каждого экземпляра. Сигналы срабатывают при 300 запросах от источника, 30 ответах 401/403 одному источнику или 100 суммарно. Общий всплеск требует 900 запросов и пятикратного превышения сглаженного фона. Минимум можно повысить через `TRAFFIC_RPM_FLOOR`. От 50 источников всплеск отмечается как возможная распределённая атака. Источник определяется по X-Real-IP на входе Railway, идентификатор меняется после перезапуска. Учитываются до 4096 источников. Прокси и NAT могут объединять клиентов. Адреса, пути, параметры и тела запросов не входят в события.
 
 Повторы одного вида подавляются на 30 минут. После двух спокойных интервалов приложение сообщает о нормализации. Сигналы зависят от доставки Sentry и правил проекта. Остановка процесса сбрасывает счётчики. Трафик, остановленный до приложения, в них не попадает. Автоматической блокировки нет.
+
+### Direct traffic notifications
+
+POST /webhooks/traffic accepts short aggregate counters signed with HMAC-SHA256
+over the raw JSON. TRAFFIC_SIGNING_ROOT stays on the bot. TRAFFIC_ORIGINS maps
+service ID/environment ID pairs to trusted project, service and environment
+names. Distribute only the scoped TRAFFIC_SIGNING_KEY derived with HMAC-SHA256
+over traffic-v1/<service ID>/<environment ID> as hex. Signed timestamps expire
+after 120 seconds. The existing delivery queue suppresses repeats for 30 minutes.
+Direct mode takes precedence over the Sentry DSN and is independent of error quota.
