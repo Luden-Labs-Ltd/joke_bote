@@ -438,9 +438,10 @@ function startSentryAlerts(): SentryAlerts | undefined {
   }
   try {
     const alerts = new SentryAlerts(`${persistentStateDirectory}/sentry-alerts.sqlite`, secret, chats);
-    const flush = () => alerts.flush((chat, text) =>
-      bot.telegram.sendMessage(chat, text, { link_preview_options: { is_disabled: true } }),
-    ).catch(() => console.error("Sentry alert queue unavailable"));
+    const flush = () => alerts.flush(async (chat, text) => {
+      const message = await bot.telegram.sendMessage(chat, text, { link_preview_options: { is_disabled: true } });
+      console.log("Sentry alert delivered", { messageId: message.message_id, destinationMatched: message.chat.id === chat });
+    }).catch(() => console.error("Sentry alert queue unavailable"));
     setInterval(flush, 10_000);
     void flush();
     return alerts;

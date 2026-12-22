@@ -32,7 +32,7 @@ test("accepts only signed alerts and filters severity and unrelated events", asy
   } } }, "metric_alert")), 202);
   const sent = [];
   await queue.flush(async (_, text) => sent.push(text));
-  assert.deepEqual(sent, ["🚨 Sentry · CRITICAL\nLog spike\nshop\nhttps://ludenlabs.sentry.io/alerts/1/"]);
+  assert.deepEqual(sent, ["🚨 Sentry · CRITICAL\nLog spike\nshop\nПревышен критический порог. В сводке нет конкретной причины.\nhttps://ludenlabs.sentry.io/alerts/1/"]);
   queue.close();
 });
 
@@ -46,7 +46,7 @@ test("deduplicates concurrent deliveries, permits escalation and expires cooldow
   queue.receive(...signed(issue("fatal")), 1);
   await queue.flush(send, 1);
   assert.equal(sent.length, 2);
-  assert.equal(sent[1], "🚨 Sentry · FATAL\nCheckout production\nПроект #42\nhttps://ludenlabs.sentry.io/issues/123/");
+  assert.equal(sent[1], "🚨 Sentry · FATAL\nCheckout production\nТип сбоя не распознан. Подробности в Sentry.\nПроект #42\nhttps://ludenlabs.sentry.io/issues/123/");
   queue.receive(...signed(issue("error")), 1800000);
   await queue.flush(send, 1800000);
   assert.equal(sent.length, 3);
@@ -68,4 +68,21 @@ test("retries only failed active destinations after restart", async (t) => {
   await second.flush(async chat => sent.push(chat), 30000);
   assert.deepEqual(sent, [-2]);
   second.close();
+});
+
+test("explains a symptom without copying credentials, personal data or log filters", async () => {
+  const queue = new SentryAlerts(":memory:", "test", new Set([-1]));
+  const payload = issue("error");
+  payload.data.event.exception = { values: [{ type: "AxiosError", value: "Request failed with status code 503 token=private" }] };
+  queue.receive(...signed(payload), 0);
+  queue.receive(...signed({ action: "critical", data: {
+    description_text: "14 events in the last 5 minutes\nFilter: private",
+    metric_alert: { id: "11", identifier: "10", alert_rule: { query: "level:error user:private" } },
+  } }, "metric_alert"), 0);
+  const sent = [];
+  await queue.flush(async (_, text) => sent.push(text), 0);
+  assert.match(sent.join(" "), /Сервис временно недоступен \(HTTP 503\)/);
+  assert.match(sent.join(" "), /За 5 мин. зарегистрировано событий: 14/);
+  assert.doesNotMatch(sent.join(" "), /private|token/);
+  queue.close();
 });
