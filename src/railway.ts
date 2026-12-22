@@ -83,7 +83,11 @@ export class RailwayAlerts extends AlertQueue {
     const metric = type.startsWith("Monitor.") ? readMetric(event.details, resource.monitor) : undefined;
     const volumeOnly =
       !resource.service && resource.volume && (type.startsWith("VolumeAlert.") || type.startsWith("Monitor."));
-    const service = volumeOnly ? resource.volume : resource.service;
+    // A monitor may belong to a dashboard rather than a single service.
+    const service = volumeOnly
+      ? resource.volume
+      : (resource.service ??
+        (type.startsWith("Monitor.") ? { id: "dashboard", name: "Метрики окружения" } : undefined));
     const time = Date.parse(timestamp);
     if (!Number.isFinite(time) || time > now + 300_000 || time < now - 86_400_000) {
       console.warn("Railway event rejected", {
@@ -100,6 +104,11 @@ export class RailwayAlerts extends AlertQueue {
         !item.name.trim()
       ) {
         const field = item === project ? "project" : item === environment ? "environment" : "service or volume";
+        // Railway's Test Webhook sends a sample crash with no affected service.
+        if (type === "Deployment.crashed" && field === "service or volume" && !item?.id && !item?.name) {
+          console.info("Railway crash without a service ignored");
+          return 204;
+        }
         console.warn("Railway event rejected", { type, field, hasId: Boolean(item?.id), hasName: Boolean(item?.name) });
         return 400;
       }

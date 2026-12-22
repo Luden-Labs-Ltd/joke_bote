@@ -127,3 +127,34 @@ test("disk monitors can identify a volume without a service", async () => {
   assert.match(sent[0], /диск.*42[,.]5 ГБ/i);
   q.close();
 });
+
+test("Railway sample crash without a service is acknowledged without claiming a real outage", async () => {
+  const q = new RailwayAlerts(":memory:", "abc", "ws", new Set([-1]));
+  const data = {
+    type: "Deployment.crashed",
+    resource: { ...resource, service: undefined },
+    timestamp: new Date(now).toISOString(),
+  };
+  const input = Buffer.from(JSON.stringify(data));
+  assert.equal(q.receiveRailway("abc", input, now), 204);
+  assert.equal(q.receiveRailway("wrong", input, now), 401);
+  const sent = [];
+  await q.flush(async (_, text) => sent.push(text), now);
+  assert.deepEqual(sent, []);
+  q.close();
+});
+
+test("monitor events with only an environment link to its dashboard", async () => {
+  const q = new RailwayAlerts(":memory:", "abc", "ws", new Set([-1]));
+  const payload = {
+    type: "Monitor.triggered",
+    resource: { ...resource, service: undefined, monitor: { id: "m1", name: "SENTRY · Network egress · backend" } },
+    timestamp: new Date(now).toISOString(),
+  };
+  assert.equal(q.receiveRailway("abc", Buffer.from(JSON.stringify(payload)), now), 202);
+  const sent = [];
+  await q.flush(async (_, text) => sent.push(text), now);
+  assert.match(sent[0], /Исходящий трафик/);
+  assert.match(sent[0], /project\/p\/observability\?environmentId=e/);
+  q.close();
+});
