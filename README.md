@@ -55,6 +55,14 @@ MEETING_URL=https://meet.google.com/abc-defg-hij
 
 Чтобы Telegram передавал боту обычные сообщения группы, в BotFather отключите Privacy Mode: `/setprivacy` → выберите бота → `Disable`. Бот не обрабатывает команды и собственные сообщения, а хранит сообщения только групп, где администратор включил `/startsummary`.
 
+## События Railway в группе SENTRY
+
+Бот принимает POST на `/webhooks/railway`. Задайте `RAILWAY_ALERT_WORKSPACE` (ID workspace), `RAILWAY_ALERT_SECRET` (отдельный случайный секрет) и `SENTRY_ALERT_CHAT_IDS`. В настройках Webhooks каждого проекта укажите URL бота и заголовок `X-Webhook-Secret` с тем же секретом. Новые проекты требуют отдельного подключения. Для подключения не нужен постоянный токен API.
+
+Подпишитесь на Deployment Crashed, Oom Killed, Failed, Deployed и Resumed, а также Triggered и Resolved у Volume Alert и Monitor. Пороги нагрузки настраиваются в самой Railway. Обычные успешные запуски пропускаются. Восстановление означает успешный запуск по данным Railway, без проверки доступности приложения. Бот показывает время МСК. Метка «ТЕСТОВЫЙ СТЕНД» определяется по отдельным словам dev, development, qa, staging, stage, test, testing, sandbox и preview в названии окружения, проекта или сервиса.
+
+Файл `railway-alerts.sqlite` хранится рядом с подписками Meet. Бот отбрасывает запоздавшие события, подавляет одинаковые уведомления одного инцидента на 30 минут и повторяет неудачные отправки. Во время недоступности бота события могут быть потеряны. Сырые логи, атаки, HTTP-ошибки и доступность самого бота эта подписка не отслеживает.
+
 ## Уведомления Sentry в Telegram
 
 1. В [Luden Labs](https://ludenlabs.sentry.io/) создайте Internal Integration с URL `https://<railway-domain>/webhooks/sentry` и включите её как действие для оповещений. [Документация Sentry](https://docs.sentry.io/integrations/integration-platform/webhooks/).

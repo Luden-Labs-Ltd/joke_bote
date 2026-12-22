@@ -6,6 +6,7 @@ import type { IncomingMessage } from "node:http";
 import { dirname } from "node:path";
 import { Context, Markup, Telegraf } from "telegraf";
 import { captureException, initSentry } from "./sentry.js";
+import { RailwayAlerts } from "./railway.js";
 import { SentryAlerts } from "./sentry-alerts.js";
 import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
@@ -425,28 +426,35 @@ async function initializeManagerBot(): Promise<void> {
   startGitHubHistory(commitStore, githubApiToken, githubOrganization);
 }
 
-const sentryAlerts = startSentryAlerts();
+const sentryAlerts = startAlerts("Sentry", process.env.SENTRY_WEBHOOK_SECRET, (key, chats) =>
+  new SentryAlerts(`${persistentStateDirectory}/sentry-alerts.sqlite`, key, chats));
+const railwayAlerts = startAlerts("Railway", process.env.RAILWAY_ALERT_SECRET, (key, chats) => {
+  const workspace = process.env.RAILWAY_ALERT_WORKSPACE?.trim();
+  if (!workspace) throw new Error("Missing workspace");
+  return new RailwayAlerts(`${persistentStateDirectory}/railway-alerts.sqlite`, key, workspace, chats);
+});
 startWebhookServer();
 
-function startSentryAlerts(): SentryAlerts | undefined {
-  const secret = process.env.SENTRY_WEBHOOK_SECRET?.trim();
+function startAlerts<T extends SentryAlerts | RailwayAlerts>(
+  source: string, secret: string | undefined, create: (key: string, chats: Set<number>) => T,
+): T | undefined {
+  if (!secret?.trim()) return;
   const chats = parseChatIds(process.env.SENTRY_ALERT_CHAT_IDS);
-  if (!secret && !chats.size) return;
-  if (!secret || !chats.size) {
-    console.warn("Sentry alerts disabled: missing secret or destination");
+  if (!chats.size) {
+    console.warn(`${source} alerts disabled: missing destination`);
     return;
   }
   try {
-    const alerts = new SentryAlerts(`${persistentStateDirectory}/sentry-alerts.sqlite`, secret, chats);
+    const alerts = create(secret.trim(), chats);
     const flush = () => alerts.flush(async (chat, text) => {
       const message = await bot.telegram.sendMessage(chat, text, { link_preview_options: { is_disabled: true } });
-      console.log("Sentry alert delivered", { messageId: message.message_id, destinationMatched: message.chat.id === chat });
-    }).catch(() => console.error("Sentry alert queue unavailable"));
+      console.log(`${source} alert delivered`, { messageId: message.message_id, destinationMatched: message.chat.id === chat });
+    }).catch(() => console.error(`${source} alert queue unavailable`));
     setInterval(flush, 10_000);
     void flush();
     return alerts;
   } catch {
-    console.error("Sentry alerts disabled: cannot open queue");
+    console.error(`${source} alerts disabled: check configuration and queue`);
   }
 }
 
@@ -455,14 +463,18 @@ process.once("SIGTERM", () => bot.stop("SIGTERM"));
 
 function startWebhookServer(): void {
   createServer(async (request, response) => {
-    if (request.method === "POST" && request.url === "/webhooks/sentry") {
-      if (!sentryAlerts) {
+    if (request.method === "POST" && (request.url === "/webhooks/sentry" || request.url === "/webhooks/railway")) {
+      const alerts = request.url === "/webhooks/sentry" ? sentryAlerts : railwayAlerts;
+      if (!alerts) {
         response.writeHead(503).end();
         return;
       }
       try {
         const body = await readRequestBody(request);
-        response.writeHead(sentryAlerts.receive(request.headers, body)).end();
+        const status = alerts instanceof RailwayAlerts
+          ? alerts.receiveRailway(request.headers["x-webhook-secret"], body)
+          : alerts.receive(request.headers, body);
+        response.writeHead(status).end();
       } catch {
         response.writeHead(503).end();
       }

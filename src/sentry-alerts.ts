@@ -1,11 +1,7 @@
+import { AlertQueue, type Alert } from "./alert-queue.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
 import type { IncomingHttpHeaders } from "node:http";
-import Database from "better-sqlite3";
 
-type Alert = { key: string; text: string };
-type Delivery = Alert & { chat: number; attempts: number };
 
 function numericId(value: unknown): string | undefined {
   if (typeof value === "number" && Number.isSafeInteger(value)) value = String(value);
@@ -92,17 +88,10 @@ function parseAlert(resource: string, body: Buffer): Alert | undefined {
   }
 }
 
-export class SentryAlerts {
-  private readonly db: Database.Database;
-  private running = false;
 
-  constructor(file: string, private readonly secret: string, private readonly chats: Set<number>) {
-    mkdirSync(dirname(file), { recursive: true });
-    this.db = new Database(file);
-    this.db.exec(`CREATE TABLE IF NOT EXISTS deliveries (
-      key TEXT, chat INTEGER, text TEXT NOT NULL, attempts INTEGER DEFAULT 0,
-      next INTEGER NOT NULL, sent INTEGER, PRIMARY KEY(key, chat)
-    )`);
+export class SentryAlerts extends AlertQueue {
+  constructor(file: string, private readonly secret: string, chats: Set<number>) {
+    super(file, chats);
   }
 
   receive(headers: IncomingHttpHeaders, body: Buffer, now = Date.now()): number {
@@ -120,47 +109,6 @@ export class SentryAlerts {
       return 400;
     }
     if (!alert) return 204;
-    const insert = this.db.prepare("INSERT OR IGNORE INTO deliveries(key, chat, text, next) VALUES (?, ?, ?, ?)");
-    this.db.transaction((item: Alert) => {
-      this.db.prepare("DELETE FROM deliveries WHERE sent <= ?").run(now - 30 * 60_000);
-      for (const chat of this.chats) insert.run(item.key, chat, item.text, now);
-    })(alert);
-    return 202;
-  }
-
-  async flush(send: (chat: number, text: string) => Promise<unknown>, now = Date.now()): Promise<void> {
-    if (this.running) return;
-    this.running = true;
-    try {
-      const pending = this.db.prepare("SELECT * FROM deliveries WHERE sent IS NULL AND next <= ? ORDER BY next LIMIT 10")
-        .all(now) as Delivery[];
-      for (const { key, chat, text, attempts } of pending) {
-        if (!this.chats.has(chat)) {
-          this.db.prepare("DELETE FROM deliveries WHERE key = ? AND chat = ?").run(key, chat);
-          continue;
-        }
-        try {
-          await send(chat, text);
-        } catch {
-          if (attempts >= 9) {
-            this.db.prepare("DELETE FROM deliveries WHERE key = ? AND chat = ?").run(key, chat);
-            console.error("Sentry alert delivery abandoned after 10 attempts");
-            continue;
-          }
-          const retry = now + Math.min(30_000 * 2 ** attempts, 900_000);
-          this.db.prepare("UPDATE deliveries SET attempts = attempts + 1, next = ? WHERE key = ? AND chat = ?")
-            .run(retry, key, chat);
-          console.warn("Sentry alert delivery failed, retry scheduled");
-          continue;
-        }
-        this.db.prepare("UPDATE deliveries SET sent = ? WHERE key = ? AND chat = ?").run(now, key, chat);
-      }
-    } finally {
-      this.running = false;
-    }
-  }
-
-  close(): void {
-    this.db.close();
+    return this.enqueue(alert, now);
   }
 }
