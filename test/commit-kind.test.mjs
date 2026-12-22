@@ -1,8 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
 import { commitPurposeLabel, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
 import { generateAuthorInsight } from "../dist/author-insight.js";
+
+test("skips only a verified empty diff, such as a no-change merge", () => {
+  assert.equal(isEmptyCommitDiff({ stats: { additions: 0, deletions: 0, total: 0 }, files: [] }), true);
+  assert.equal(isEmptyCommitDiff({ files: [] }), false);
+  assert.equal(isEmptyCommitDiff({ stats: { additions: 0, deletions: 0, total: 0 } }), false);
+  assert.equal(isEmptyCommitDiff({ stats: { additions: 1, deletions: 0, total: 1 }, files: [{ filename: "src/main.ts" }] }), false);
+});
 
 test("classifies test and documentation only commits without relying on the message", () => {
   assert.equal(classifyCommitFiles([{ filename: "src/reviews/__tests__/sync.spec.ts" }, { filename: "docs/review.md" }]), "tests_docs");

@@ -9,7 +9,7 @@ import { captureException, initSentry } from "./sentry.js";
 import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
-import { classifyCommitFiles, fileKind, filesFromWebhook, formatCodeDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
+import { classifyCommitFiles, fileKind, filesFromWebhook, formatCodeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
 import { commitPurposeLabel, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
@@ -537,6 +537,10 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
 
   const messages = await Promise.all(payload.commits.map(async (commit) => {
     const details = await getGitHubCommitDetails(payload.repository.full_name, commit.id);
+    if (isEmptyCommitDiff(details)) {
+      console.log("GitHub commit notification skipped: empty diff", { repository: payload.repository.full_name, commitId: commit.id });
+      return null;
+    }
     const webhookFiles = filesFromWebhook(commit);
     const apiFilesComplete = Boolean(details.files && details.files.length > 0 && details.files.length < 300);
     const files = apiFilesComplete ? details.files : webhookFiles;
@@ -548,7 +552,7 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
   }));
   const results = await Promise.allSettled(
     [...githubCommitChatIds].flatMap((chatId) =>
-      messages.map((text) => bot.telegram.sendMessage(chatId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } })),
+      messages.filter((text): text is string => text !== null).map((text) => bot.telegram.sendMessage(chatId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } })),
     ),
   );
 

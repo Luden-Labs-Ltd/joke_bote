@@ -3,6 +3,14 @@ export type CommitKind = "code" | "tests_docs" | "mixed" | "unknown";
 export type WebhookCommitFiles = { added?: string[]; modified?: string[]; removed?: string[] };
 export type FileKind = "code" | "tests" | "docs";
 
+export function isEmptyCommitDiff(details: { stats?: { additions: number; deletions: number; total: number }; files?: { filename: string }[] }): boolean {
+  return details.stats?.total === 0
+    && details.stats.additions === 0
+    && details.stats.deletions === 0
+    && Array.isArray(details.files)
+    && details.files.length === 0;
+}
+
 export function fileKind(filename: string): FileKind {
   const path = filename.toLowerCase();
   const name = path.split("/").at(-1) ?? "";
