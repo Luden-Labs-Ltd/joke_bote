@@ -1,3 +1,4 @@
+import { alertView } from "./alert-view.js";
 import dotenv from "dotenv";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
@@ -447,7 +448,8 @@ function startAlerts<T extends SentryAlerts | RailwayAlerts>(
   try {
     const alerts = create(secret.trim(), chats);
     const flush = () => alerts.flush(async (chat, text) => {
-      const message = await bot.telegram.sendMessage(chat, text, { link_preview_options: { is_disabled: true } });
+      const view = alertView(text);
+      const message = await bot.telegram.sendMessage(chat, view.text, view.options);
       console.log(`${source} alert delivered`, { messageId: message.message_id, destinationMatched: message.chat.id === chat });
     }).catch(() => console.error(`${source} alert queue unavailable`));
     setInterval(flush, 10_000);

@@ -109,3 +109,10 @@ names. Distribute only the scoped TRAFFIC_SIGNING_KEY derived with HMAC-SHA256
 over traffic-v1/<service ID>/<environment ID> as hex. Signed timestamps expire
 after 120 seconds. The existing delivery queue suppresses repeats for 30 minutes.
 Direct mode takes precedence over the Sentry DSN and is independent of error quota.
+
+### Вид уведомлений в Telegram
+
+Бот выделяет причину события и окружение. Уведомления Railway и Sentry
+содержат кнопку перехода вместо длинного адреса. Для прямых сигналов
+трафика выводятся обезличенные счётчики. Пробное сообщение явно помечено.
+Форматирование применяется при отправке, включая ожидающие записи очереди.
