@@ -80,6 +80,19 @@ function trafficAlert(event: {message?:unknown;title?:unknown;logentry?:{formatt
   ].filter(Boolean).join("\n")};
 }
 
+function projectTitle(id: string | undefined, slug: unknown) {
+  let name = label(slug);
+  if (!name && id) {
+    try {
+      const projects = JSON.parse(process.env.SENTRY_PROJECT_NAMES || "{}");
+      name = label(projects[id]);
+    } catch {
+      // Invalid optional configuration must not suppress incident delivery.
+    }
+  }
+  return name ? "Проект " + name : id ? "Проект #" + id : "";
+}
+
 function parseAlert(resource: string, body: Buffer): Alert | undefined {
   const payload = JSON.parse(body.toString("utf8"));
   const data = payload?.data;
@@ -99,7 +112,7 @@ function parseAlert(resource: string, body: Buffer): Alert | undefined {
         `🚨 Sentry · ${event.level.toUpperCase()}`,
         label(data.triggered_rule),
         summary,
-        project && `Проект #${project}`,
+        projectTitle(project, event.project_slug ?? data.project?.slug),
         `https://ludenlabs.sentry.io/issues/${issue}/`,
       ].filter(Boolean).join("\n"),
     };
@@ -114,8 +127,8 @@ function parseAlert(resource: string, body: Buffer): Alert | undefined {
       key: `incident:${id}`,
       text: [
         "🚨 Sentry · CRITICAL",
-        label(incident.alert_rule?.name),
-        projects,
+        label(incident.alert_rule?.name) || "Превышен порог ошибок",
+        projects || "Sentry",
         metricSummary(data.description_text, incident.alert_rule?.query),
         `https://ludenlabs.sentry.io/alerts/${identifier}/`,
       ].filter(Boolean).join("\n"),

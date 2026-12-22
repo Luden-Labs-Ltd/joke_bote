@@ -5,7 +5,7 @@ import {alertView} from '../dist/alert-view.js';
 test('Railway places the threshold first and moves only its trusted URL to a button',()=>{
  const url='https://railway.com/project/abc/observability?environmentId=def';
  const v=alertView(['🚨 Railway · gym_support · <admin>&','production','22.12.2026, 21:40:41 МСК','Исходящий трафик · превышен порог 0,01 ГБ.',url].join('\n'));
- assert.equal(v.text,'<b>🚨 Исходящий трафик выше 0,01 ГБ</b>\n\ngym_support · &lt;admin&gt;&amp;\n<b>PROD</b>  ·  22.12 · 21:40 МСК');
+ assert.equal(v.text,'<b>gym_support · PROD</b>\n<b>🟡 ПРЕДУПРЕЖДЕНИЕ</b>\n\nИсходящий трафик выше 0,01 ГБ\n<code>&lt;admin&gt;&amp;</code>  ·  22.12 · 21:40 МСК');
  assert.equal(v.options.reply_markup.inline_keyboard[0][0].url,url);
 });
 test('test alert cannot be mistaken for an attack and keeps its environment',()=>{
@@ -16,4 +16,18 @@ test('Sentry keeps the explanation and escapes markup',()=>{
  const v=alertView('🚨 Sentry · ERROR\n<name>\nСервис недоступен\nhttps://ludenlabs.sentry.io/issues/123/');
  assert.match(v.text,/&lt;name&gt;\nСервис/);assert.equal(v.options.reply_markup.inline_keyboard[0][0].text,'Открыть в Sentry');
  assert.ok(!alertView('Alert\nhttps://railway.com.example.org/project/x').options.reply_markup);
+});
+test('crash and recovery have distinct levels with the project always first',()=>{
+ const view=(icon,reason)=>alertView([icon+' Railway · ai-questions-psico · retorno-journey','production','22.12.2026, 21:56:00 МСК',reason,'https://railway.com/project/abc/service/api?environmentId=prod'].join('\n')).text;
+ assert.match(view('🚨','Процесс завершился с ошибкой.'),/^<b>ai-questions-psico · PROD<\/b>\n<b>🔴 КРИТИЧНО/);
+ const fixed=view('✅','Запуск восстановлен по данным Railway. Прошло 0 мин 1 с.');
+ assert.match(fixed,/🟢 ВОССТАНОВЛЕНО/);
+ assert.match(fixed,/через 1 с/);
+ assert.doesNotMatch(fixed,/КРИТИЧНО/);
+});
+test('Sentry critical metrics and fatal errors put the project above the level',()=>{
+ for(const input of ['CRITICAL\nSpike\nONROTER\n14 ошибок','FATAL\nException\nТаймаут\nПроект ONROTER']){
+  const v=alertView('🚨 Sentry · '+input+'\nhttps://ludenlabs.sentry.io/issues/1/');
+  assert.match(v.text,/^<b>ONROTER<\/b>\n<b>🔴 КРИТИЧНО/);
+ }
 });
