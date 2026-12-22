@@ -16,6 +16,7 @@ export function fileKind(filename: string): FileKind {
   const name = path.split("/").at(-1) ?? "";
   if (/(^|\/)(__tests__|__mocks__|tests?|e2e|integration|stories|fixtures|screenshots|qa)(\/|$)/.test(path)
     || /^scripts\/verify\.(?:[cm]?js|tsx?)$/.test(path)
+    || /^playwright(?:\.[^/]+)?\.config\.[cm]?[jt]s$/.test(name)
     || /(^|[._-])(test|spec|stories|story|fixture)([._-]|$)/.test(name)) return "tests";
   if (/(^|\/)(docs?|documentation)(\/|$)/.test(path)
     || /\.(md|mdx|rst|adoc|txt)$/.test(name)

@@ -75,6 +75,18 @@ test("treats QA load scripts and verification runner as supporting work", () => 
   assert.equal(commitPurposeLabel(supportOnlyPurpose(files, classifyCommitFiles(files))), "Только тесты и документация");
 });
 
+test("treats a dedicated Playwright QA config as supporting work", () => {
+  const files = [
+    "apps/frontend/playwright.bgu-107.config.ts",
+    "apps/frontend/qa/bgu-107.spec.ts",
+    "docs/development/reports/bgu-107-rehearsal.md",
+    "scripts/qa/bgu-107-local.sh",
+  ].map((filename) => ({ filename }));
+  assert.equal(classifyCommitFiles(files), "tests_docs");
+  assert.equal(supportOnlyPurpose(files, classifyCommitFiles(files)), "tests_docs");
+  assert.equal(classifyCommitFiles([{ filename: "apps/frontend/vite.config.ts" }, ...files]), "mixed");
+});
+
 test("large test patches do not hide a smaller product change from purpose analysis", () => {
   const files = [
     { filename: "apps/backend/test/reviews.e2e-spec.ts", patch: "+".repeat(85_000) },
