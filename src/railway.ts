@@ -23,6 +23,30 @@ const successes = new Set([
   "Deployment.success",
 ]);
 
+const metrics = [
+  { key: "CPU_USAGE", panel: "CPU", name: "CPU", unit: "vCPU" },
+  { key: "MEMORY_USAGE_GB", panel: "RAM", name: "Оперативная память", unit: "ГБ" },
+  { key: "NETWORK_TX_GB", panel: "Network egress", name: "Исходящий трафик", unit: "ГБ" },
+  { key: "DISK_USAGE_GB", panel: "Disk", name: "Диск", unit: "ГБ" },
+];
+
+function readMetric(
+  details: Record<string, unknown> | undefined,
+  monitor: { measurement?: unknown; name?: unknown } | undefined,
+) {
+  const measurement = details?.measurement ?? details?.metric ?? monitor?.measurement;
+  const label = typeof monitor?.name === "string" ? monitor.name.split(" · ") : [];
+  const match = metrics.find(({ key, panel }) => key === measurement || (label[0] === "SENTRY" && label[1] === panel));
+  if (!match) return;
+  const { key, name, unit } = match;
+  const value = details?.threshold;
+  const threshold =
+    typeof value === "number" && Number.isFinite(value) && value > 0
+      ? ` ${value.toLocaleString("ru-RU", { maximumFractionDigits: 5 })} ${unit}`
+      : "";
+  return { key, name, threshold };
+}
+
 type State = { time: number; since: number | null; reason: string };
 
 export class RailwayAlerts extends AlertQueue {
@@ -56,23 +80,34 @@ export class RailwayAlerts extends AlertQueue {
     if (!failures.has(type) && !successes.has(type)) return 204;
     if (resource?.workspace?.id !== this.workspace) return 403;
     const { project, environment } = resource;
-    const volumeOnly = !resource.service && type.startsWith("VolumeAlert.");
+    const metric = type.startsWith("Monitor.") ? readMetric(event.details, resource.monitor) : undefined;
+    const volumeOnly =
+      !resource.service && resource.volume && (type.startsWith("VolumeAlert.") || type.startsWith("Monitor."));
     const service = volumeOnly ? resource.volume : resource.service;
     const time = Date.parse(timestamp);
-    if (!Number.isFinite(time) || time > now + 300_000 || time < now - 86_400_000) return 400;
+    if (!Number.isFinite(time) || time > now + 300_000 || time < now - 86_400_000) {
+      console.warn("Railway event rejected", {
+        type,
+        reason: !Number.isFinite(time) ? "invalid time" : "outside time window",
+      });
+      return 400;
+    }
     for (const item of [project, environment, service]) {
       if (
         typeof item?.id !== "string" ||
         !/^[\w-]{1,80}$/.test(item.id) ||
         typeof item.name !== "string" ||
         !item.name.trim()
-      )
+      ) {
+        const field = item === project ? "project" : item === environment ? "environment" : "service or volume";
+        console.warn("Railway event rejected", { type, field, hasId: Boolean(item?.id), hasName: Boolean(item?.name) });
         return 400;
+      }
     }
     const source = type.split(".")[0];
     const component =
       source === "Monitor"
-        ? (resource.monitor?.id ?? event.details?.monitorId)
+        ? (resource.monitor?.id ?? event.details?.monitorId ?? metric?.key)
         : source === "VolumeAlert"
           ? (resource.volume?.id ?? event.details?.volumeId)
           : "";
@@ -87,10 +122,11 @@ export class RailwayAlerts extends AlertQueue {
       const label = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 100);
       const clock = new Date(time).toLocaleString("ru-RU", { timeZone: "Europe/Moscow" });
       let detail = failures.get(type);
+      if (metric) detail = `${metric.name} · превышен порог${metric.threshold}.`;
       if (recovery && old?.since != null) {
         const resolved =
           source === "Monitor"
-            ? "Метрика вернулась в норму"
+            ? `${metric?.name ?? "Метрика"} · значение в норме`
             : source === "VolumeAlert"
               ? "Предупреждение о заполнении диска снято"
               : old.reason === "Deployment.failed"
@@ -99,7 +135,8 @@ export class RailwayAlerts extends AlertQueue {
         const duration = Math.floor((time - old.since) / 1000);
         detail = `${resolved}. Прошло ${Math.floor(duration / 60)} мин ${duration % 60} с.`;
       }
-      const url = `https://railway.com/project/${project.id}${volumeOnly ? "" : "/service/" + service.id}?environmentId=${environment.id}`;
+      const path = source === "Monitor" ? "/observability" : volumeOnly ? "" : "/service/" + service.id;
+      const url = `https://railway.com/project/${project.id}${path}?environmentId=${environment.id}`;
       const text = [
         `${recovery ? "✅" : "🚨"} Railway · ${label(project.name)} · ${label(service.name)}`,
         stage(project.name, label(environment.name), service.name),

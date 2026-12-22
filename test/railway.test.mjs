@@ -84,3 +84,46 @@ test("unavailable service metadata still permits volume alerts with no service l
   assert.doesNotMatch(sent[0], /\/service\//);
   q.close();
 });
+
+test("simultaneous CPU and RAM alerts include only the known metric and threshold", async () => {
+  const q = new RailwayAlerts(":memory:", "abc", "ws", new Set([-1]));
+  const send = (measurement, threshold, type = "triggered", delta = 0) =>
+    q.receiveRailway(
+      "abc",
+      Buffer.from(
+        JSON.stringify({
+          type: "Monitor." + type,
+          timestamp: new Date(now + delta).toISOString(),
+          resource,
+          details: { measurement, threshold, value: "private", payload: "private" },
+        }),
+      ),
+      now,
+    );
+  assert.equal(send("CPU_USAGE", 0.85), 202);
+  assert.equal(send("MEMORY_USAGE_GB", 1.8), 202);
+  assert.equal(send("CPU_USAGE", 0.85, "resolved", 1000), 202);
+  const sent = [];
+  await q.flush(async (_, m) => sent.push(m), now);
+  assert.equal(sent.length, 3);
+  assert.match(sent[0], /CPU.*0[,.]85 vCPU/);
+  assert.match(sent[1], /память.*1[,.]8 ГБ/i);
+  assert.match(sent[2], /CPU.*норм/);
+  assert.doesNotMatch(sent.join(""), /private/);
+  q.close();
+});
+
+test("disk monitors can identify a volume without a service", async () => {
+  const q = new RailwayAlerts(":memory:", "abc", "ws", new Set([-1]));
+  const data = {
+    type: "Monitor.triggered",
+    timestamp: new Date(now).toISOString(),
+    resource: { ...resource, service: undefined, volume: { id: "v", name: "db-volume" } },
+    details: { measurement: "DISK_USAGE_GB", threshold: 42.5 },
+  };
+  assert.equal(q.receiveRailway("abc", Buffer.from(JSON.stringify(data)), now), 202);
+  let sent = [];
+  await q.flush(async (_, s) => sent.push(s), now);
+  assert.match(sent[0], /диск.*42[,.]5 ГБ/i);
+  q.close();
+});
