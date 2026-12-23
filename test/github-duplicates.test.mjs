@@ -20,7 +20,14 @@ test("suppresses a squash notification after every PR source commit reached that
 test("keeps the main commit when PR metadata cannot prove duplication", async () => {
   const base = { repository: "Luden-Labs-Ltd/example", ref: "refs/heads/main", sha: "squash", token: "test-token", wasDelivered: () => true };
   assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, fetchImpl: async () => new Response("failure", { status: 503 }) }), false);
-  assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, fetchImpl: async () => new Response(JSON.stringify([{ number: 1, merged_at: "now", merge_commit_sha: "other", commits: 2 }]), { status: 200 }) }), false);
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, fetchImpl: async () => new Response(JSON.stringify([{ number: 1, merged_at: null, merge_commit_sha: "other", commits: 2 }]), { status: 200 }) }), false);
+});
+
+test("suppresses a source branch commit pushed after its PR squash was delivered", async () => {
+  const fetchImpl = async () => new Response(JSON.stringify([{ number: 253, merged_at: "2026-12-23T15:08:07Z", merge_commit_sha: "squash", commits: null }]), { status: 200 });
+  const base = { repository: "Luden-Labs-Ltd/bgu-entrepreneurship", ref: "refs/heads/feat/bgu-159", sha: "source", token: "test-token", fetchImpl };
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, wasDelivered: (sha) => sha === "squash" }), true);
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, wasDelivered: () => false }), false);
 });
 
 test("suppresses a delivered merge commit on main or stage when associated PR omits its commit count", async () => {

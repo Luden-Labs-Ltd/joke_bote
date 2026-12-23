@@ -30,7 +30,11 @@ export async function isPreviouslyDeliveredPullRequestMerge(input: {
     if (!associated.ok) return false;
     const pulls = (await associated.json()) as { number: number; merged_at: string | null; merge_commit_sha: string | null; commits?: number | null }[];
     for (const pr of pulls) {
-      if (!pr.merged_at || pr.merge_commit_sha !== input.sha) continue;
+      if (!pr.merged_at || !pr.merge_commit_sha) continue;
+      // The source branch can be pushed after its squash or merge commit was
+      // already announced. GitHub associates the source SHA with that PR.
+      if (pr.merge_commit_sha !== input.sha && input.wasDelivered(pr.merge_commit_sha)) return true;
+      if (pr.merge_commit_sha !== input.sha) continue;
       let count = pr.commits;
       if (!Number.isInteger(count)) {
         const details = await request(`${base}/pulls/${pr.number}`, { headers });
