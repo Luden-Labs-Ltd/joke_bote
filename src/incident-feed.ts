@@ -35,6 +35,8 @@ type Delivery = (
 ) => Promise<number>;
 const wait = (kind: string) =>
   kind === "NETWORK_TX_GB" ? 15 * minute : ["CPU_USAGE", "MEMORY_USAGE_GB"].includes(kind) ? 5 * minute : 0;
+// Only signals with an explicit matching recovery may be held.
+const grace = (kind: string) => kind === "Deployment.crashed" || kind === "critical" ? minute : 0;
 const critical = (kind: string) =>
   ["distributed", "Deployment.crashed", "Deployment.oom_killed", "fatal", "critical"].includes(kind);
 const stamp = (ms: number) =>
@@ -123,6 +125,13 @@ export class IncidentFeed {
         .all(chat, group, time) as Card[];
       for (const row of rows) {
         if (
+          grace(row.kind) && row.repeats === 1 && row.due !== null && row.due > row.opened && time - row.opened < grace(row.kind) &&
+          row.message === null && !row.attempts && !this.sending.has(row.id)
+        ) {
+          // Keep a closed marker so a second outage cannot hide behind the grace period.
+          this.db.prepare("UPDATE cards SET closed=?,due=NULL,revision=revision+1 WHERE id=?")
+            .run(time, row.id);
+        } else if (
           wait(row.kind) &&
           time - row.opened < wait(row.kind) &&
           row.message === null &&
@@ -158,6 +167,7 @@ export class IncidentFeed {
         .run(raw, time, now, last.id);
       return;
     }
+    const recentRecovery = last?.closed != null && time - last.closed < 10 * minute;
     this.db
       .prepare(
         `INSERT INTO cards(chat,family,kind,raw,label,opened,updated,due,priority)
@@ -171,7 +181,7 @@ export class IncidentFeed {
         label,
         time,
         time,
-        Math.max(now, time + wait(kind)),
+        Math.max(now, time + wait(kind), recentRecovery ? now : time + grace(kind)),
         critical(kind) ? 2 : 1,
       );
   }

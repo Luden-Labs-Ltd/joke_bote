@@ -133,14 +133,14 @@ test("One warning for multiple auth bursts but fresh critical escalation", async
   assert.equal(a.calls.length, 6);
   assert.match(a.calls.at(-1).text, /ПОТОК ЗАПРОСОВ В НОРМЕ/);
 });
-test("Crashes are immediate, recovery during send edits the same card", async (t) => {
+test("Persistent crash alerts after grace, recovery during send edits the same card", async (t) => {
   const a = setup(t);
   a.rw("Deployment.crashed", 0);
   await a.feed.flush(async (...args) => {
-    a.rw("Deployment.deployed", 2000);
+    a.rw("Deployment.deployed", minute + 2000);
     return a.send(...args);
-  }, start);
-  await a.flush(2000);
+  }, start + minute);
+  await a.flush(minute + 2000);
   assert.equal(a.calls.length, 2);
   assert.match(a.calls[0].text, /КРИТИЧНО/);
   assert.equal(a.calls[1].edit, 71);
@@ -152,13 +152,13 @@ test("Sentry critical retries safely then edits on resolution", async (t) => {
   a.hook({ action: "critical", data: { metric_alert: metric } }, 0, "metric_alert");
   await a.feed.flush(async () => {
     throw Error();
-  }, start);
-  await a.flush(29999);
+  }, start + minute);
+  await a.flush(minute + 29999);
   assert.equal(a.calls.length, 0);
-  await a.flush(30000);
+  await a.flush(minute + 30000);
   assert.match(a.calls[0].text, /КРИТИЧНО/);
-  a.hook({ action: "resolved", data: { metric_alert: metric } }, minute, "metric_alert");
-  await a.flush(minute);
+  a.hook({ action: "resolved", data: { metric_alert: metric } }, 2 * minute, "metric_alert");
+  await a.flush(2 * minute);
   assert.equal(a.calls[1].edit, 71);
   assert.match(a.calls[1].text, /ВОССТАНОВЛЕНО/);
 });
@@ -217,4 +217,32 @@ test("A verified QA delivery probe is suppressed, real QA traffic is counted, un
   assert.equal(a.calls.length, 1);
   assert.match(a.calls[0].text, /✅ bgu-qa · dev · lesson2.*×1/);
   assert.doesNotMatch(a.calls[0].text, /123456|проверка|событие/i);
+});
+
+test("a brief isolated crash or metric disappears, a second crash alerts immediately", async (t) => {
+  const a = setup(t);
+  const data = { metric_alert: { id: "10", identifier: "11", projects: ["App"] } };
+  a.rw("Deployment.crashed", 0);
+  a.hook({ action: "critical", data }, 0, "metric_alert");
+  await a.flush(15000);
+  a.rw("Deployment.deployed", 20000);
+  a.hook({ action: "resolved", data }, 24000, "metric_alert");
+  await a.flush(minute);
+  assert.equal(a.calls.length, 0);
+  a.rw("Deployment.crashed", minute + 1);
+  await a.flush(minute + 2);
+  assert.match(a.calls[0].text, /КРИТИЧНО/);
+});
+test("duplicate webhooks stay quiet, distinct repeated crashes and OOM alert immediately", async (t) => {
+  const a = setup(t);
+  a.rw("Deployment.crashed", 0);
+  a.rw("Deployment.crashed", 0);
+  await a.flush(100);
+  assert.equal(a.calls.length, 0);
+  a.rw("Deployment.crashed", 1000);
+  await a.flush(1001);
+  assert.match(a.calls[0].text, /Срабатываний.*2/);
+  a.rw("Deployment.oom_killed", 2000);
+  await a.flush(2001);
+  assert.match(a.calls[1].text, /КРИТИЧНО/);
 });
