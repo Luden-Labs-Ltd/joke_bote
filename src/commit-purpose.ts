@@ -32,6 +32,11 @@ export function parseCommitPurpose(value: unknown): CommitPurpose | undefined {
 }
 
 export function isGroundedCommitAnalysis(analysis: { purpose: CommitPurpose; summary: string }, files: { filename: string; patch?: string }[] | undefined): boolean {
+  // A guard that rejects incorrect commit analysis fixes an existing reporting
+  // defect; adding a helper function does not make it a product feature.
+  if (analysis.purpose === "feature" && /проверк[а-яё]*[^.!?]{0,100}анализ[а-яё]*\s+коммит/i.test(analysis.summary)) {
+    return false;
+  }
   // Validation and protection of private data change runtime behavior, even when
   // the implementation also reorganizes code.
   if (analysis.purpose === "refactor" && /валидац|провер[кя]|чувствительн|персональн|утечк/i.test(analysis.summary)) {

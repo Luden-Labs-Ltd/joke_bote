@@ -13,6 +13,12 @@ test("rejects a security change mislabeled as refactoring or deletion of stored 
   assert.equal(isGroundedCommitAnalysis({ purpose: "maintenance", summary: "Ограничена запись чувствительных данных в новые журналы и добавлена проверка идентификаторов." }, files), true);
   assert.equal(isGroundedCommitAnalysis({ purpose: "refactor", summary: "Перестроена внутренняя структура модуля без изменения поведения." }, files), true);
 });
+
+test("does not call a commit-analysis correctness fix a new feature", () => {
+  const files = [{ filename: "src/commit-purpose.ts", patch: "+export function isGroundedCommitAnalysis() {}" }];
+  assert.equal(isGroundedCommitAnalysis({ purpose: "feature", summary: "Добавлена функция проверки обоснованности анализа коммитов и обновлены соответствующие тесты." }, files), false);
+  assert.equal(isGroundedCommitAnalysis({ purpose: "fix", summary: "Исправлена проверка типа и описания коммитов." }, files), true);
+});
 import { generateAuthorInsight } from "../dist/author-insight.js";
 
 test("skips only a verified empty diff, such as a no-change merge", () => {
