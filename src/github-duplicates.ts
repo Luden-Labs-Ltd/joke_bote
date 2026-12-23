@@ -1,4 +1,4 @@
-export async function isPreviouslyDeliveredSquash(input: {
+export async function isPreviouslyDeliveredPullRequestMerge(input: {
   repository: string;
   ref?: string;
   sha: string;
@@ -6,7 +6,7 @@ export async function isPreviouslyDeliveredSquash(input: {
   wasDelivered: (sha: string) => boolean;
   fetchImpl?: typeof fetch;
 }): Promise<boolean> {
-  if (input.ref !== "refs/heads/main" || !input.token) return false;
+  if (!input.ref?.startsWith("refs/heads/") || !input.token) return false;
   const [owner, repo] = input.repository.split("/", 2);
   if (!owner || !repo) return false;
   const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
@@ -15,13 +15,20 @@ export async function isPreviouslyDeliveredSquash(input: {
   try {
     const associated = await request(`${base}/commits/${encodeURIComponent(input.sha)}/pulls`, { headers });
     if (!associated.ok) return false;
-    const pulls = (await associated.json()) as { number: number; merged_at: string | null; merge_commit_sha: string | null; commits: number }[];
+    const pulls = (await associated.json()) as { number: number; merged_at: string | null; merge_commit_sha: string | null; commits?: number | null }[];
     for (const pr of pulls) {
-      if (!pr.merged_at || pr.merge_commit_sha !== input.sha || pr.commits < 1 || pr.commits > 100) continue;
+      if (!pr.merged_at || pr.merge_commit_sha !== input.sha) continue;
+      let count = pr.commits;
+      if (!Number.isInteger(count)) {
+        const details = await request(`${base}/pulls/${pr.number}`, { headers });
+        if (!details.ok) continue;
+        count = ((await details.json()) as { commits?: number }).commits;
+      }
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 1 || count > 100) continue;
       const response = await request(`${base}/pulls/${pr.number}/commits?per_page=100`, { headers });
       if (!response.ok) continue;
       const commits = (await response.json()) as { sha: string }[];
-      if (commits.length === pr.commits && commits.every((item) => item.sha !== input.sha && input.wasDelivered(item.sha))) return true;
+      if (commits.length === count && commits.every((item) => item.sha !== input.sha && input.wasDelivered(item.sha))) return true;
     }
   } catch {
     // Missing PR metadata should never hide a real commit.

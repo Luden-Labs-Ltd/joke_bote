@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { allowRequest } from "./api-guard.js";
-import { isPreviouslyDeliveredSquash } from "./github-duplicates.js";
+import { isPreviouslyDeliveredPullRequestMerge } from "./github-duplicates.js";
 import { createServer } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { dirname } from "node:path";
@@ -633,7 +633,7 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
   const results = await Promise.allSettled(
     [...githubCommitChatIds].flatMap((chatId) =>
       messages.filter((item): item is { sha: string; text: string } => item !== null).map(async (item) => {
-        const skip = await isPreviouslyDeliveredSquash({ repository: payload.repository.full_name, ref: payload.ref, sha: item.sha, token: githubApiToken, wasDelivered: (sha) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId) });
+        const skip = await isPreviouslyDeliveredPullRequestMerge({ repository: payload.repository.full_name, ref: payload.ref, sha: item.sha, token: githubApiToken, wasDelivered: (sha) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId) });
         if (skip) return;
         await bot.telegram.sendMessage(chatId, item.text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
         commitStore.markCommitDelivered(payload.repository.full_name, item.sha, chatId);
