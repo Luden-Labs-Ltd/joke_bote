@@ -1,3 +1,4 @@
+import { IncidentFeed } from "./incident-feed.js";
 import { alertView } from "./alert-view.js";
 import dotenv from "dotenv";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -427,6 +428,7 @@ async function initializeManagerBot(): Promise<void> {
   startGitHubHistory(commitStore, githubApiToken, githubOrganization);
 }
 
+let feed: IncidentFeed | undefined;
 const sentryAlerts = startAlerts("Sentry", process.env.SENTRY_WEBHOOK_SECRET, (key, chats) =>
   new SentryAlerts(`${persistentStateDirectory}/sentry-alerts.sqlite`, key, chats));
 const railwayAlerts = startAlerts("Railway", process.env.RAILWAY_ALERT_SECRET, (key, chats) => {
@@ -434,6 +436,26 @@ const railwayAlerts = startAlerts("Railway", process.env.RAILWAY_ALERT_SECRET, (
   if (!workspace) throw new Error("Missing workspace");
   return new RailwayAlerts(`${persistentStateDirectory}/railway-alerts.sqlite`, key, workspace, chats);
 });
+if (feed) {
+  console.info("Incident grouping enabled v1", {sentry:!!sentryAlerts?.feed,railway:!!railwayAlerts?.feed});
+  const flushFeed = () => feed?.flush(async (chat, view, edit, silent) => {
+    if (edit !== null) {
+      try {
+        await bot.telegram.editMessageText(chat, edit, undefined, view.text, view.options);
+        return edit;
+      } catch (error) {
+        const description = (error as {description?:string}).description ?? "";
+        if (description.includes("message is not modified")) return edit;
+        if (!/message to edit not found|message can't be edited/i.test(description)) throw error;
+      }
+    }
+    const message = await bot.telegram.sendMessage(chat, view.text, {...view.options, disable_notification:silent});
+    console.log("Incident delivered", {messageId:message.message_id, destinationMatched:message.chat.id===chat});
+    return message.message_id;
+  }).catch(()=>console.error("Incident queue unavailable"));
+  setInterval(flushFeed, 10000);
+  void flushFeed();
+}
 startWebhookServer();
 
 function startAlerts<T extends SentryAlerts | RailwayAlerts>(
@@ -447,6 +469,10 @@ function startAlerts<T extends SentryAlerts | RailwayAlerts>(
   }
   try {
     const alerts = create(secret.trim(), chats);
+    try {
+      feed ??= new IncidentFeed(`${persistentStateDirectory}/incidents.sqlite`, chats);
+      alerts.feed = feed;
+    } catch { console.error("Incident grouping unavailable, using direct queue"); }
     const flush = () => alerts.flush(async (chat, text) => {
       const view = alertView(text);
       const message = await bot.telegram.sendMessage(chat, view.text, view.options);

@@ -1,0 +1,220 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHmac } from "node:crypto";
+import { IncidentFeed } from "../dist/incident-feed.js";
+import { RailwayAlerts } from "../dist/railway.js";
+import { SentryAlerts } from "../dist/sentry-alerts.js";
+const minute = 60000,
+  hour = 60 * minute;
+const start = Date.UTC(2026, 11, 22, 20);
+function setup(t, file = ":memory:") {
+  const chats = new Set([-1]);
+  const feed = new IncidentFeed(file, chats),
+    rail = new RailwayAlerts(":memory:", "key", "ws", chats),
+    sentry = new SentryAlerts(":memory:", "secret", chats);
+  rail.feed = sentry.feed = feed;
+  t.after(() => {
+    rail.close();
+    sentry.close();
+    feed.close();
+  });
+  const calls = [];
+  async function send(chat, v, edit, silent) {
+    calls.push({ chat, ...v, edit, silent });
+    return edit ?? calls.length + 70;
+  }
+  function rw(type, d, measurement, env = "production") {
+    let resource = {
+      project: { id: "p", name: "Shop" },
+      service: { id: "s", name: "API" },
+      workspace: { id: "ws" },
+      environment: { id: env, name: env },
+    };
+    let body = Buffer.from(
+      JSON.stringify({
+        resource,
+        type,
+        timestamp: new Date(start + d).toISOString(),
+        details: { measurement, threshold: 0.01 },
+      }),
+    );
+    return rail.receiveRailway("key", body, start + d);
+  }
+  function hook(data, d, resource) {
+    const b = Buffer.from(JSON.stringify(data));
+    return sentry.receive(
+      {
+        "sentry-hook-signature": createHmac("sha256", "secret").update(b).digest("hex"),
+        "sentry-hook-resource": resource,
+      },
+      b,
+      start + d,
+    );
+  }
+  function traffic(kind, d, env = "production") {
+    return hook(
+      {
+        action: "triggered",
+        data: {
+          event: {
+            issue_id: "1",
+            level: "error",
+            timestamp: d,
+            tags: { traffic_project: "Ship", traffic_service: "api", environment: env },
+            message: "LLTraffic1 " + kind + " 310 1 30 30 abcdef123456",
+          },
+        },
+      },
+      d,
+      "event_alert",
+    );
+  }
+  return { calls, send, rw, traffic, hook, feed, flush: (d) => feed.flush(send, start + d) };
+}
+test("Short egress disappears, CPU waits and recovery edits even across restart", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "feed-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "feed.db");
+  const a = setup(t, file);
+  a.rw("Monitor.triggered", 0, "NETWORK_TX_GB");
+  a.rw("Monitor.triggered", 1, "CPU_USAGE");
+  await a.flush(4 * minute);
+  assert.equal(a.calls.length, 0);
+  await a.flush(5 * minute + 1);
+  assert.equal(a.calls.length, 1);
+  a.rw("Monitor.resolved", 11 * minute, "NETWORK_TX_GB");
+  a.rw("Monitor.resolved", 12 * minute, "CPU_USAGE");
+  const b = setup(t, file);
+  await b.flush(16 * minute);
+  assert.equal(b.calls.length, 1);
+  assert.equal(b.calls[0].edit, 71);
+  assert.match(b.calls[0].text, /ПОКАЗАТЕЛЬ В НОРМЕ/);
+  assert.match(b.calls[0].text, /CPU/);
+});
+test("One silent digest across providers, signed tests excluded, no empty digest", async (t) => {
+  const a = setup(t);
+  a.rw("Deployment.failed", 0, null, "staging");
+  a.rw("Deployment.deployed", 1, null, "staging");
+  a.traffic("source", 2, "qa");
+  a.traffic("source", 2, "qa");
+  a.traffic("normal", 3, "qa");
+  a.traffic("test", 4);
+  await a.flush(hour - 1);
+  assert.equal(a.calls.length, 0);
+  await a.flush(hour);
+  await a.flush(2 * hour);
+  assert.equal(a.calls.length, 1);
+  const [v] = a.calls;
+  assert(v.silent);
+  assert.match(v.text, /✅ Shop · staging/);
+  assert.match(v.text, /✅ Ship · qa.*×1/);
+  assert.doesNotMatch(v.text, /production|abcdef/);
+});
+test("One warning for multiple auth bursts but fresh critical escalation", async (t) => {
+  const a = setup(t);
+  a.traffic("auth", 0);
+  await a.flush(0);
+  a.traffic("normal", 2 * minute);
+  await a.flush(2 * minute);
+  a.traffic("auth", 4 * hour);
+  a.traffic("distributed", 4 * hour + 1);
+  await a.flush(4 * hour + 2);
+  assert.deepEqual(
+    a.calls.map((c) => c.edit),
+    [null, 71, null, 71],
+  );
+  assert.match(a.calls[2].text, /КРИТИЧНО/);
+  assert.match(a.calls[3].text, /Срабатываний.*2/);
+  a.traffic("normal", 4 * hour + 3);
+  await a.flush(4 * hour + 3);
+  assert.equal(a.calls.length, 6);
+  assert.match(a.calls.at(-1).text, /ПОТОК ЗАПРОСОВ В НОРМЕ/);
+});
+test("Crashes are immediate, recovery during send edits the same card", async (t) => {
+  const a = setup(t);
+  a.rw("Deployment.crashed", 0);
+  await a.feed.flush(async (...args) => {
+    a.rw("Deployment.deployed", 2000);
+    return a.send(...args);
+  }, start);
+  await a.flush(2000);
+  assert.equal(a.calls.length, 2);
+  assert.match(a.calls[0].text, /КРИТИЧНО/);
+  assert.equal(a.calls[1].edit, 71);
+  assert.match(a.calls[1].text, /2 с/);
+});
+test("Sentry critical retries safely then edits on resolution", async (t) => {
+  const a = setup(t);
+  const metric = { id: "10", identifier: "11", projects: ["App"], alert_rule: { name: "HTTP 5xx" } };
+  a.hook({ action: "critical", data: { metric_alert: metric } }, 0, "metric_alert");
+  await a.feed.flush(async () => {
+    throw Error();
+  }, start);
+  await a.flush(29999);
+  assert.equal(a.calls.length, 0);
+  await a.flush(30000);
+  assert.match(a.calls[0].text, /КРИТИЧНО/);
+  a.hook({ action: "resolved", data: { metric_alert: metric } }, minute, "metric_alert");
+  await a.flush(minute);
+  assert.equal(a.calls[1].edit, 71);
+  assert.match(a.calls[1].text, /ВОССТАНОВЛЕНО/);
+});
+test("Sustained egress triggers once after 15 min", async (t) => {
+  const a = setup(t);
+  a.rw("Monitor.triggered", 0, "NETWORK_TX_GB");
+  a.rw("Monitor.triggered", 3 * minute, "NETWORK_TX_GB");
+  await a.flush(15 * minute - 1);
+  assert.equal(a.calls.length, 0);
+  await a.flush(15 * minute);
+  assert.equal(a.calls.length, 1);
+  assert.match(a.calls[0].text, /15 мин/);
+});
+test("Different PROD services and escalation are never combined with QA", async (t) => {
+  const a = setup(t);
+  a.rw("Monitor.triggered", 0, "MEMORY_USAGE_GB");
+  a.rw("Deployment.oom_killed", 1);
+  a.traffic("source", 2, "dev");
+  a.traffic("distributed", 3);
+  await a.flush(4);
+  assert.equal(a.calls.length, 2);
+  for (const c of a.calls) assert.match(c.text, /КРИТИЧНО/);
+  await a.flush(5 * minute);
+  assert.match(a.calls[2].text, /Оперативная память/);
+  await a.flush(hour);
+  assert(a.calls[3].silent);
+});
+test("A verified QA delivery probe is suppressed, real QA traffic is counted, unauthorized input rejected", async (t) => {
+  const a = setup(t),
+    q = new SentryAlerts(":memory:", "secret", new Set([-1]));
+  q.feed = a.feed;
+  const saved = [process.env.TRAFFIC_SIGNING_ROOT, process.env.TRAFFIC_ORIGINS];
+  t.after(() => {
+    q.close();
+    for (const [i, k] of ["TRAFFIC_SIGNING_ROOT", "TRAFFIC_ORIGINS"].entries()) {
+      if (saved[i] === undefined) delete process.env[k];
+      else process.env[k] = saved[i];
+    }
+  });
+  process.env.TRAFFIC_SIGNING_ROOT = "fixture";
+  process.env.TRAFFIC_ORIGINS = JSON.stringify({ "s/e": ["bgu-qa", "lesson2", "dev"] });
+  const key = createHmac("sha256", "fixture").update("traffic-v1/s/e").digest("hex");
+  for (const kind of ["test", "source", "normal"]) {
+    const b = Buffer.from(
+      JSON.stringify({
+        origin: "s/e",
+        time: start,
+        message: "LLTraffic1 " + kind + " 300 1 0 300 123456abcdef",
+      }),
+    );
+    assert.equal(q.receiveTraffic({}, b, start), 401);
+    const headers = { "x-traffic-signature": createHmac("sha256", key).update(b).digest("hex") };
+    for (let i = 0; i < 2; i++) assert.equal(q.receiveTraffic(headers, b, start), 202);
+  }
+  await a.flush(hour);
+  assert.equal(a.calls.length, 1);
+  assert.match(a.calls[0].text, /✅ bgu-qa · dev · lesson2.*×1/);
+  assert.doesNotMatch(a.calls[0].text, /123456|проверка|событие/i);
+});

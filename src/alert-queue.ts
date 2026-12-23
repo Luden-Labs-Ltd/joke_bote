@@ -1,8 +1,9 @@
+import type { IncidentFeed, Signal } from "./incident-feed.js";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
 
-export type Alert = { key: string; text: string };
+export type Alert = { key: string; text: string; signal?: Signal };
 type Delivery = Alert & { chat: number; attempts: number };
 
 export class AlertQueue {
@@ -21,7 +22,10 @@ export class AlertQueue {
     )`);
   }
 
+  feed?: IncidentFeed;
+
   protected enqueue(alert: Alert, now: number): number {
+    if (this.feed && alert.signal) return this.feed.accept(alert.key, alert.text, alert.signal, now);
     const insert = this.db.prepare("INSERT OR IGNORE INTO deliveries(key, chat, text, next) VALUES (?, ?, ?, ?)");
     this.db.transaction((item: Alert) => {
       this.db.prepare("DELETE FROM deliveries WHERE sent <= ?").run(now - 30 * 60_000);

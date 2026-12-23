@@ -153,7 +153,12 @@ export class RailwayAlerts extends AlertQueue {
         detail,
         url,
       ].join("\n");
-      return this.enqueue({ key: `${id}:${type}:${since ?? time}`, text }, now);
+      const env = stage(project.name, label(environment.name), service.name);
+      return this.enqueue({ key: `${id}:${type}:${since ?? time}`, text, signal: {
+        group: id, kind: metric?.key ?? type, time, resolved: recovery,
+        label: [label(project.name), label(environment.name), label(service.name)].join(" · "),
+        test: env.startsWith("🧪")
+      } }, now);
     })();
   }
 }

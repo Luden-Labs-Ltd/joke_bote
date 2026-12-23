@@ -49,7 +49,7 @@ function metricSummary(description: unknown, query: unknown): string {
   return `${period} ${detail ? "Фильтр правила: " + detail : "В сводке нет конкретной причины."}`;
 }
 
-function trafficAlert(event: {message?:unknown;title?:unknown;logentry?:{formatted?:unknown};tags?:unknown},issue:string):Alert|undefined {
+function trafficAlert(event: {message?:unknown;title?:unknown;logentry?:{formatted?:unknown};tags?:unknown},issue:string, now:number):Alert|undefined {
   const message=[event.message,event.title,event.logentry?.formatted].find(x=>typeof x==="string"&&x.startsWith("LLTraffic1 "));
   if(typeof message!=="string")return;
   const fields=/^LLTraffic1 (source|auth|distributed|surge|normal|test) (\d{1,10}) (\d{1,5}) (\d{1,10}) (\d{1,10}) (-|[a-f0-9]{12})$/.exec(message);
@@ -71,9 +71,12 @@ function trafficAlert(event: {message?:unknown;title?:unknown;logentry?:{formatt
     normal:"✅ Нагрузка вернулась в норму",
     test:"🧪 ТЕСТ · Проверка уведомлений, атаки нет"
   };
-  return {key:`traffic:${project}:${service}:${env}:${kind}:${issue}`,text:[
+  const environment=stage(project,env,service);
+  return {signal:{ group:JSON.stringify(["traffic",project,service,env]),kind,time:now,
+    label:[project,env,service].join(" · "),test:environment.startsWith("🧪")||kind==="test",resolved:kind==="normal" },
+    key:`traffic:${project}:${service}:${env}:${kind}:${issue}`,text:[
     headings[kind],`${project} · ${service}`,stage(project,env,service),
-    new Date().toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})+" МСК",
+    new Date(now).toLocaleString("ru-RU",{timeZone:"Europe/Moscow"})+" МСК",
     `За интервал до 60 с: запросов ${total}, источников ${count==="4096"?"≥":""}${count}, отказов ${denied}.`,
     source!=="-"&&`Источник #${source} · ${hits} ${kind==="auth"?"отказов":"запросов"}`,
     issue && `https://ludenlabs.sentry.io/issues/${issue}/`
@@ -93,21 +96,24 @@ function projectTitle(id: string | undefined, slug: unknown) {
   return name ? "Проект " + name : id ? "Проект #" + id : "";
 }
 
-function parseAlert(resource: string, body: Buffer): Alert | undefined {
+function parseAlert(resource: string, body: Buffer, now: number): Alert | undefined {
   const payload = JSON.parse(body.toString("utf8"));
   const data = payload?.data;
   if (resource === "event_alert" && payload?.action === "triggered") {
     const event = data?.event;
     const issue = numericId(event?.issue_id);
     if (!issue || (event.level !== "fatal" && event.level !== "error")) return;
-    const traffic = trafficAlert(event, issue);
+    const traffic = trafficAlert(event, issue, now);
     if (traffic) return traffic;
     const project = numericId(event.project);
     const exception = Array.isArray(event.exception?.values) ? event.exception.values.at(-1) : undefined;
     const summary = symptom(exception?.type, exception?.value, event.metadata?.type, event.metadata?.value,
       event.title, event.message, event.logentry?.formatted) ?? "Тип сбоя не распознан. Подробности в Sentry.";
+    const projectName = projectTitle(project, event.project_slug ?? data.project?.slug);
+    const env = label(event.environment ?? (Array.isArray(event.tags) ? event.tags.find((t:unknown)=>Array.isArray(t)&&t[0]==="environment")?.[1] : event.tags?.environment));
     return {
-      key: `issue:${issue}:${event.level}`,
+      signal:{group:"issue:"+issue+":"+env,kind:event.level,time:now,label:[projectName,env,summary].filter(Boolean).join(" · "),test:stage(projectName,env,"").startsWith("🧪")},
+      key: `issue:${issue}:${event.level}:${env}`,
       text: [
         `🚨 Sentry · ${event.level.toUpperCase()}`,
         label(data.triggered_rule),
@@ -117,6 +123,10 @@ function parseAlert(resource: string, body: Buffer): Alert | undefined {
       ].filter(Boolean).join("\n"),
     };
   }
+  if (resource === "metric_alert" && payload?.action === "resolved") {
+    const id = numericId(data?.metric_alert?.id);
+    if(id) return {key:"resolved:"+id,text:"",signal:{group:"incident:"+id,kind:"critical",time:now,label:"Sentry",test:false,resolved:true}};
+  }
   if (resource === "metric_alert" && payload?.action === "critical") {
     const incident = data?.metric_alert;
     const id = numericId(incident?.id);
@@ -124,6 +134,7 @@ function parseAlert(resource: string, body: Buffer): Alert | undefined {
     if (!id || !identifier) return;
     const projects = Array.isArray(incident.projects) ? incident.projects.slice(0, 5).map(label).join(", ") : "";
     return {
+      signal:{group:"incident:"+id,kind:"critical",time:now,label:projects || "Sentry",test:stage("",label(incident.environment),"").startsWith("🧪")},
       key: `incident:${id}`,
       text: [
         "🚨 Sentry · CRITICAL",
@@ -157,8 +168,9 @@ export class SentryAlerts extends AlertQueue {
       const registry = JSON.parse(process.env.TRAFFIC_ORIGINS);
       if (!Object.hasOwn(registry, origin)) return 403;
       const [traffic_project, traffic_service, traffic_environment] = registry[origin];
-      const alert = trafficAlert({ message, tags: { traffic_project, traffic_service, traffic_environment } }, "");
+      const alert = trafficAlert({ message, tags: { traffic_project, traffic_service, traffic_environment } }, "", time);
       if (!alert) return 400;
+      if (this.feed) alert.key+=":"+signature;
       return this.enqueue(alert, now);
     } catch {
       return 400;
@@ -175,11 +187,12 @@ export class SentryAlerts extends AlertQueue {
     if (resource !== "event_alert" && resource !== "metric_alert") return 204;
     let alert;
     try {
-      alert = parseAlert(resource, body);
+      alert = parseAlert(resource, body, now);
     } catch {
       return 400;
     }
-    if (!alert) return 204;
+    if (!alert || (!this.feed && !alert.text)) return 204;
+    if (this.feed && (alert.key.startsWith("traffic:") || resource==="metric_alert")) alert.key+=":"+digest.toString("hex");
     return this.enqueue(alert, now);
   }
 }

@@ -105,13 +105,15 @@ export function alertView(raw: string) {
       const [, total, ips, denied] = match;
       const hits = source?.match(/ · (\d+) /)?.[1];
       if (title.includes("401/403")) {
+        if(hits) parts[1]=bold("🟠 СЕРИЯ ОТКАЗОВ");
         parts.push(
           hits
             ? `За минуту сервер отклонил ${requests(hits)} с одного IP-адреса.`
             : `За минуту сервер отклонил ${requests(denied)} из ${bold(total)}.`,
         );
         parts.push(
-          "Сервер запросил авторизацию или запретил доступ (401/403).",
+          hits ? "Возможное сканирование API или повторная авторизация (401/403)." :
+            "Сервер запросил авторизацию или запретил доступ (401/403).",
         );
       } else if (hits) {
         parts.push(`За минуту с одного IP-адреса пришло ${requests(hits)}.`);
