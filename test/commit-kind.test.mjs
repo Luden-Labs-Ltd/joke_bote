@@ -1,7 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
-import { commitPurposeLabel, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+
+test("rejects a security change mislabeled as refactoring or deletion of stored data", () => {
+  const files = [
+    { filename: "apps/backend/src/http-errors.module.ts", patch: "+new BadRequestException('Bad Request')" },
+    { filename: "docker-compose.dev.yml", patch: "+log_parameter_max_length=0" },
+  ];
+  assert.equal(isGroundedCommitAnalysis({ purpose: "refactor", summary: "Удалены чувствительные данные из логов и базы данных, а также добавлена валидация идентификаторов." }, files), false);
+  assert.equal(isGroundedCommitAnalysis({ purpose: "maintenance", summary: "Удалены чувствительные данные из логов и базы данных." }, files), false);
+  assert.equal(isGroundedCommitAnalysis({ purpose: "maintenance", summary: "Ограничена запись чувствительных данных в новые журналы и добавлена проверка идентификаторов." }, files), true);
+  assert.equal(isGroundedCommitAnalysis({ purpose: "refactor", summary: "Перестроена внутренняя структура модуля без изменения поведения." }, files), true);
+});
 import { generateAuthorInsight } from "../dist/author-insight.js";
 
 test("skips only a verified empty diff, such as a no-change merge", () => {

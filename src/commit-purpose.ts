@@ -30,3 +30,18 @@ export function parseCommitPurpose(value: unknown): CommitPurpose | undefined {
   return value === "feature" || value === "fix" || value === "refactor" || value === "performance" || value === "maintenance" || value === "unknown"
     ? value : undefined;
 }
+
+export function isGroundedCommitAnalysis(analysis: { purpose: CommitPurpose; summary: string }, files: { filename: string; patch?: string }[] | undefined): boolean {
+  // Validation and protection of private data change runtime behavior, even when
+  // the implementation also reorganizes code.
+  if (analysis.purpose === "refactor" && /валидац|провер[кя]|чувствительн|персональн|утечк/i.test(analysis.summary)) {
+    return false;
+  }
+
+  // Log redaction or database logging settings do not delete existing rows.
+  if (/удал[а-яё]*\s+[^.!?]{0,70}данн[а-яё]*\s+из\s+(?:логов\s+и\s+)?баз[ыое]\s+данн/i.test(analysis.summary)) {
+    const productionPatches = files?.filter((file) => fileKind(file.filename) === "code").map((file) => file.patch ?? "").join("\n") ?? "";
+    if (!/^\+[^+].*(?:DELETE\s+FROM|TRUNCATE\s+TABLE|\.delete\s*\()/im.test(productionPatches)) return false;
+  }
+  return true;
+}

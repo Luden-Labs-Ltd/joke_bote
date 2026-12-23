@@ -13,7 +13,7 @@ import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
 import { classifyCommitFiles, fileKind, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
-import { commitPurposeLabel, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
 initSentry();
@@ -648,7 +648,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
   try {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       const analysis = await summarizeGitHubCommitWithGemini(payload, commit, changeDetails, attempt);
-      if (isCompleteRussianCommitAnalysis(analysis)) {
+      if (isCompleteRussianCommitAnalysis(analysis) && isGroundedCommitAnalysis(analysis, changeDetails.files)) {
         return limitGitHubCommitAnalysis(analysis);
       }
 
@@ -691,6 +691,8 @@ const githubCommitSummaryInstructions = [
   "Английские слова допустимы только в названиях файлов, классов, функций и других технических идентификаторах; английских предложений быть не должно.",
   "Опиши конкретное изменение из diff одним предложением. Укажи, если изменение относится только к тестам, документации или настройкам.",
   "Не называй коммит выполненной задачей и не делай выводов о качестве, стабильности или результате для пользователей без прямого подтверждения в diff.",
+  "Защита будущих логов и ошибок не удаляет уже сохранённые данные или старые логи. Не утверждай удаление записей из базы без операции удаления в diff.",
+  "Валидация входных данных и предотвращение утечки меняют поведение; не называй такие изменения рефакторингом.",
   "Если diff недоступен или недостаточен, прямо скажи, что назначение изменений не удалось проверить.",
   "Не пересказывай название коммита и не выдумывай цель.",
   "Каждая строка должна быть законченной мыслью и оканчиваться точкой, вопросительным или восклицательным знаком.",
