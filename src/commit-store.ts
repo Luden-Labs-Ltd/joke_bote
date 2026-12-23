@@ -55,6 +55,10 @@ export class CommitStore {
         repository TEXT NOT NULL, sha TEXT NOT NULL,
         PRIMARY KEY(repository, sha)
       );
+      CREATE TABLE IF NOT EXISTS commit_deliveries (
+        repository TEXT NOT NULL, sha TEXT NOT NULL, chat_id INTEGER NOT NULL,
+        PRIMARY KEY(repository, sha, chat_id)
+      );
       CREATE TABLE IF NOT EXISTS backfill (
         repository TEXT NOT NULL REFERENCES repositories(full_name), branch TEXT NOT NULL,
         head_sha TEXT NOT NULL, page INTEGER NOT NULL DEFAULT 1, status TEXT NOT NULL DEFAULT 'pending',
@@ -258,6 +262,14 @@ export class CommitStore {
 
   setAnalysis(repository: string, sha: string, summary: string, purpose: CommitPurpose): void {
     this.db.prepare("UPDATE commits SET summary = ?, purpose = ? WHERE repository = ? AND sha = ?").run(summary, purpose, repository, sha);
+  }
+
+  markCommitDelivered(repository: string, sha: string, chatId: number): void {
+    this.db.prepare("INSERT OR IGNORE INTO commit_deliveries(repository, sha, chat_id) VALUES (?, ?, ?)").run(repository, sha, chatId);
+  }
+
+  wasCommitDelivered(repository: string, sha: string, chatId: number): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM commit_deliveries WHERE repository = ? AND sha = ? AND chat_id = ?").get(repository, sha, chatId));
   }
 
   setCommitStats(repository: string, sha: string, stats: { additions: number; deletions: number; changedFiles: number | null } | null): void {

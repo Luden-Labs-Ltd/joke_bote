@@ -31,6 +31,15 @@ export function parseCommitPurpose(value: unknown): CommitPurpose | undefined {
     ? value : undefined;
 }
 
+export function normalizeInfrastructurePurpose<T extends { purpose: CommitPurpose; summary: string }>(analysis: T): T {
+  if (analysis.purpose !== "feature") return analysis;
+  const summary = analysis.summary.toLowerCase();
+  const requestLimit = /огранич[а-яё]*\s+(?:частот[а-яё]*|количеств[а-яё]*|частых|чрезмерных)\s+[^.!?]{0,55}запрос/i.test(summary)
+    || /запрос[а-яё]*\s+[^.!?]{0,35}огранич[а-яё]*\s+(?:по\s+ip|частот)/i.test(summary);
+  const docsRestriction = /(?:огранич[а-яё]*|отключ[а-яё]*|закры[а-яё]*|сокры[а-яё]*)\s+[^.!?]{0,65}(?:документац|swagger|openapi|redoc)/i.test(summary);
+  return requestLimit || docsRestriction ? { ...analysis, purpose: "maintenance" } : analysis;
+}
+
 export function isGroundedCommitAnalysis(analysis: { purpose: CommitPurpose; summary: string }, files: { filename: string; patch?: string }[] | undefined): boolean {
   // A guard that rejects incorrect commit analysis fixes an existing reporting
   // defect; adding a helper function does not make it a product feature.

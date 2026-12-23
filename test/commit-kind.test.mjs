@@ -1,7 +1,19 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, normalizeInfrastructurePurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+
+test("classifies API throttling and private documentation as technical protection", () => {
+  for (const summary of [
+    "Добавлено ограничение частоты API-запросов и ограничена доступность документации.",
+    "Добавлена защита API для ограничения частых запросов и ограничения доступа к документации.",
+    "Добавлено ограничение количества запросов к API и защита документации.",
+    "Добавлена защита API для ограничения чрезмерных запросов и сокрытия документации.",
+  ]) {
+    assert.equal(normalizeInfrastructurePurpose({ purpose: "feature", summary }).purpose, "maintenance");
+  }
+  assert.equal(normalizeInfrastructurePurpose({ purpose: "feature", summary: "Добавлена группировка инцидентов и сводка по тестовым стендам." }).purpose, "feature");
+});
 
 test("rejects a security change mislabeled as refactoring or deletion of stored data", () => {
   const files = [

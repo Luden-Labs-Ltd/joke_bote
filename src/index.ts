@@ -4,6 +4,7 @@ import dotenv from "dotenv";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { allowRequest } from "./api-guard.js";
+import { isPreviouslyDeliveredSquash } from "./github-duplicates.js";
 import { createServer } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { dirname } from "node:path";
@@ -15,7 +16,7 @@ import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
 import { classifyCommitFiles, fileKind, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, normalizeInfrastructurePurpose, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
 initSentry();
@@ -627,11 +628,16 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     if (!apiFilesComplete) details.files = files;
     const analysis = await summarizeGitHubCommit(payload, commit, details, kind);
     commitStore.setAnalysis(payload.repository.full_name, commit.id, analysis.summary, analysis.purpose);
-    return formatGitHubCommitMessage(payload, commit, analysis);
+    return { sha: commit.id, text: formatGitHubCommitMessage(payload, commit, analysis) };
   }));
   const results = await Promise.allSettled(
     [...githubCommitChatIds].flatMap((chatId) =>
-      messages.filter((text): text is string => text !== null).map((text) => bot.telegram.sendMessage(chatId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } })),
+      messages.filter((item): item is { sha: string; text: string } => item !== null).map(async (item) => {
+        const skip = await isPreviouslyDeliveredSquash({ repository: payload.repository.full_name, ref: payload.ref, sha: item.sha, token: githubApiToken, wasDelivered: (sha) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId) });
+        if (skip) return;
+        await bot.telegram.sendMessage(chatId, item.text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+        commitStore.markCommitDelivered(payload.repository.full_name, item.sha, chatId);
+      }),
     ),
   );
 
@@ -675,7 +681,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
 
   try {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const analysis = await summarizeGitHubCommitWithGemini(payload, commit, changeDetails, attempt);
+      const analysis = normalizeInfrastructurePurpose(await summarizeGitHubCommitWithGemini(payload, commit, changeDetails, attempt));
       if (isCompleteRussianCommitAnalysis(analysis) && isGroundedCommitAnalysis(analysis, changeDetails.files)) {
         return limitGitHubCommitAnalysis(analysis);
       }
@@ -716,6 +722,8 @@ const githubCommitSummaryInstructions = [
   "Изменения только в логике QA-стенда, тестах и настройках не являются новой продуктовой возможностью; опиши их как техническое изменение.",
   "Не выбирай feature только потому, что добавлены строки. Если в diff есть несколько независимых изменений разных типов, выбери unknown.",
   "Если код устраняет ошибочную классификацию или недостоверное описание коммитов, это исправление ошибки, даже если добавлена новая функция проверки.",
+  "Устранение повторных уведомлений об уже отправленных изменениях — исправление ошибки, а не новая возможность.",
+  "Ограничение частоты API-запросов и закрытие служебной документации относятся к технической защите сервиса, а не к новой пользовательской возможности: выбирай maintenance, если других продуктовых изменений нет.",
   "СТРОГО пиши только по-русски, даже если исходные данные написаны на английском. Молча переводи их смысл на русский.",
   "Английские слова допустимы только в названиях файлов, классов, функций и других технических идентификаторах; английских предложений быть не должно.",
   "Опиши конкретное изменение из diff одним предложением. Укажи, если изменение относится только к тестам, документации или настройкам.",
@@ -2054,6 +2062,7 @@ type GeminiGenerateContentResponse = {
 };
 
 type GitHubPushPayload = {
+  ref?: string;
   deleted: boolean;
   commits: GitHubCommit[];
   repository: {

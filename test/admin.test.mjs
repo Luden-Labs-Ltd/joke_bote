@@ -148,6 +148,10 @@ test("commit storage deduplicates pushes, keeps authors and aggregates merged au
     assert.equal(store.upsertCommit(first), false);
     assert.equal(store.markWebhookSeen(first.repository, first.sha), true);
     assert.equal(store.markWebhookSeen(first.repository, first.sha), false);
+    assert.equal(store.wasCommitDelivered(first.repository, first.sha, -100), false);
+    store.markCommitDelivered(first.repository, first.sha, -100);
+    assert.equal(store.wasCommitDelivered(first.repository, first.sha, -100), true);
+    assert.equal(store.wasCommitDelivered(first.repository, first.sha, -101), false);
     store.upsertCommit({ purpose: "feature", ...first, sha: "b".repeat(40), authorName: "Alice Work", authorLogin: "alice-work" });
     const authors = store.authors();
     assert.equal(authors.length, 2);

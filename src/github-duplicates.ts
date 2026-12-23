@@ -1,0 +1,30 @@
+export async function isPreviouslyDeliveredSquash(input: {
+  repository: string;
+  ref?: string;
+  sha: string;
+  token?: string;
+  wasDelivered: (sha: string) => boolean;
+  fetchImpl?: typeof fetch;
+}): Promise<boolean> {
+  if (input.ref !== "refs/heads/main" || !input.token) return false;
+  const [owner, repo] = input.repository.split("/", 2);
+  if (!owner || !repo) return false;
+  const base = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+  const headers = { Accept: "application/vnd.github+json", Authorization: `Bearer ${input.token}`, "User-Agent": "manager-bot", "X-GitHub-Api-Version": "2022-11-28" };
+  const request = input.fetchImpl ?? fetch;
+  try {
+    const associated = await request(`${base}/commits/${encodeURIComponent(input.sha)}/pulls`, { headers });
+    if (!associated.ok) return false;
+    const pulls = (await associated.json()) as { number: number; merged_at: string | null; merge_commit_sha: string | null; commits: number }[];
+    for (const pr of pulls) {
+      if (!pr.merged_at || pr.merge_commit_sha !== input.sha || pr.commits < 1 || pr.commits > 100) continue;
+      const response = await request(`${base}/pulls/${pr.number}/commits?per_page=100`, { headers });
+      if (!response.ok) continue;
+      const commits = (await response.json()) as { sha: string }[];
+      if (commits.length === pr.commits && commits.every((item) => item.sha !== input.sha && input.wasDelivered(item.sha))) return true;
+    }
+  } catch {
+    // Missing PR metadata should never hide a real commit.
+  }
+  return false;
+}
