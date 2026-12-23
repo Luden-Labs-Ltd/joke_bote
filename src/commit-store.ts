@@ -56,7 +56,8 @@ export class CommitStore {
         PRIMARY KEY(repository, sha)
       );
       CREATE TABLE IF NOT EXISTS commit_deliveries (
-        repository TEXT NOT NULL, sha TEXT NOT NULL, chat_id INTEGER NOT NULL,
+        repository TEXT NOT NULL, sha TEXT NOT NULL, chat_id INTEGER NOT NULL, tree_sha TEXT,
+        delivered_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now')),
         PRIMARY KEY(repository, sha, chat_id)
       );
       CREATE TABLE IF NOT EXISTS backfill (
@@ -90,6 +91,13 @@ export class CommitStore {
     if (!(this.db.pragma("table_info(commits)") as { name: string }[]).some((column) => column.name === "purpose")) {
       this.db.exec("ALTER TABLE commits ADD COLUMN purpose TEXT");
     }
+    if (!(this.db.pragma("table_info(commit_deliveries)") as { name: string }[]).some((column) => column.name === "tree_sha")) {
+      this.db.exec("ALTER TABLE commit_deliveries ADD COLUMN tree_sha TEXT");
+    }
+    if (!(this.db.pragma("table_info(commit_deliveries)") as { name: string }[]).some((column) => column.name === "delivered_at")) {
+      this.db.exec("ALTER TABLE commit_deliveries ADD COLUMN delivered_at TEXT");
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS commit_deliveries_tree ON commit_deliveries(repository, chat_id, tree_sha)");
     if (!(this.db.pragma("table_info(monthly_author_insights)") as { name: string }[]).some((column) => column.name === "stats_version")) {
       this.db.exec("ALTER TABLE monthly_author_insights ADD COLUMN stats_version INTEGER NOT NULL DEFAULT 0");
     }
@@ -264,12 +272,16 @@ export class CommitStore {
     this.db.prepare("UPDATE commits SET summary = ?, purpose = ? WHERE repository = ? AND sha = ?").run(summary, purpose, repository, sha);
   }
 
-  markCommitDelivered(repository: string, sha: string, chatId: number): void {
-    this.db.prepare("INSERT OR IGNORE INTO commit_deliveries(repository, sha, chat_id) VALUES (?, ?, ?)").run(repository, sha, chatId);
+  markCommitDelivered(repository: string, sha: string, chatId: number, treeSha?: string): void {
+    this.db.prepare("INSERT INTO commit_deliveries(repository, sha, chat_id, tree_sha) VALUES (?, ?, ?, ?) ON CONFLICT(repository, sha, chat_id) DO UPDATE SET tree_sha = COALESCE(excluded.tree_sha, tree_sha)").run(repository, sha, chatId, treeSha ?? null);
   }
 
   wasCommitDelivered(repository: string, sha: string, chatId: number): boolean {
     return Boolean(this.db.prepare("SELECT 1 FROM commit_deliveries WHERE repository = ? AND sha = ? AND chat_id = ?").get(repository, sha, chatId));
+  }
+
+  wasTreeDelivered(repository: string, treeSha: string, chatId: number): boolean {
+    return Boolean(this.db.prepare("SELECT 1 FROM commit_deliveries WHERE repository = ? AND chat_id = ? AND tree_sha = ? AND delivered_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day')").get(repository, chatId, treeSha));
   }
 
   setCommitStats(repository: string, sha: string, stats: { additions: number; deletions: number; changedFiles: number | null } | null): void {

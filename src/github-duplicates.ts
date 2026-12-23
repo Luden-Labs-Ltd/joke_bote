@@ -6,8 +6,12 @@ export async function isPreviouslyDeliveredPullRequestMerge(input: {
   mergeTreeSha?: string;
   parentShas?: string[];
   wasDelivered: (sha: string) => boolean;
+  wasTreeDelivered?: (treeSha: string) => boolean;
   fetchImpl?: typeof fetch;
 }): Promise<boolean> {
+  // Squash merges can have the same tree as the already announced source
+  // commit. This check also works without pull-request API access.
+  if (input.mergeTreeSha && input.wasTreeDelivered?.(input.mergeTreeSha)) return true;
   if (!input.ref?.startsWith("refs/heads/") || !input.token) return false;
   const [owner, repo] = input.repository.split("/", 2);
   if (!owner || !repo) return false;

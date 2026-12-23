@@ -2,6 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { isPreviouslyDeliveredPullRequestMerge } from "../dist/github-duplicates.js";
 
+test("suppresses a squash commit with a tree already announced when PR metadata is unavailable", async () => {
+  const base = { repository: "Luden-Labs-Ltd/bgu-entrepreneurship", ref: "refs/heads/main", sha: "squash", mergeTreeSha: "tree-bgu-160", wasDelivered: () => false, fetchImpl: async () => new Response("forbidden", { status: 403 }) };
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, wasTreeDelivered: (tree) => tree === "tree-bgu-160" }), true);
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, wasTreeDelivered: () => false }), false);
+});
+
 test("suppresses a squash notification after every PR source commit reached that chat", async () => {
   const calls = [];
   const fetchImpl = async (url) => {

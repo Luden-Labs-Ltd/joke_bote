@@ -152,6 +152,11 @@ test("commit storage deduplicates pushes, keeps authors and aggregates merged au
     store.markCommitDelivered(first.repository, first.sha, -100);
     assert.equal(store.wasCommitDelivered(first.repository, first.sha, -100), true);
     assert.equal(store.wasCommitDelivered(first.repository, first.sha, -101), false);
+    assert.equal(store.wasTreeDelivered(first.repository, "tree-bgu-160", -100), false);
+    store.markCommitDelivered(first.repository, first.sha, -100, "tree-bgu-160");
+    assert.equal(store.wasTreeDelivered(first.repository, "tree-bgu-160", -100), true);
+    assert.equal(store.wasTreeDelivered(first.repository, "tree-bgu-160", -101), false);
+    assert.equal(store.wasTreeDelivered("Luden-Labs-Ltd/other", "tree-bgu-160", -100), false);
     store.upsertCommit({ purpose: "feature", ...first, sha: "b".repeat(40), authorName: "Alice Work", authorLogin: "alice-work" });
     const authors = store.authors();
     assert.equal(authors.length, 2);

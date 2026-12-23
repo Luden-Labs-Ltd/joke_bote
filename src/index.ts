@@ -633,10 +633,11 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
   const results = await Promise.allSettled(
     [...githubCommitChatIds].flatMap((chatId) =>
       messages.filter((item): item is NonNullable<typeof item> => item !== null).map(async (item) => {
-        const skip = await isPreviouslyDeliveredPullRequestMerge({ repository: payload.repository.full_name, ref: payload.ref, sha: item.sha, token: githubApiToken, mergeTreeSha: item.mergeTreeSha, parentShas: item.parentShas, wasDelivered: (sha) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId) });
+        if (commitStore.wasCommitDelivered(payload.repository.full_name, item.sha, chatId)) return;
+        const skip = await isPreviouslyDeliveredPullRequestMerge({ repository: payload.repository.full_name, ref: payload.ref, sha: item.sha, token: githubApiToken, mergeTreeSha: item.mergeTreeSha, parentShas: item.parentShas, wasDelivered: (sha) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId), wasTreeDelivered: (tree) => commitStore.wasTreeDelivered(payload.repository.full_name, tree, chatId) });
         if (skip) return;
         await bot.telegram.sendMessage(chatId, item.text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
-        commitStore.markCommitDelivered(payload.repository.full_name, item.sha, chatId);
+        commitStore.markCommitDelivered(payload.repository.full_name, item.sha, chatId, item.mergeTreeSha);
       }),
     ),
   );
