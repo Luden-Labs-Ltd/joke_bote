@@ -4,7 +4,7 @@ import dotenv from "dotenv";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { allowRequest } from "./api-guard.js";
-import { isPreviouslyDeliveredPullRequestMerge } from "./github-duplicates.js";
+import { deliverGitHubCommitMessages } from "./github-duplicates.js";
 import { createServer } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { dirname } from "node:path";
@@ -630,23 +630,18 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     commitStore.setAnalysis(payload.repository.full_name, commit.id, analysis.summary, analysis.purpose);
     return { sha: commit.id, text: formatGitHubCommitMessage(payload, commit, analysis), mergeTreeSha: details.commit?.tree?.sha, parentShas: details.parents?.map((parent) => parent.sha) };
   }));
-  const results = await Promise.allSettled(
-    [...githubCommitChatIds].flatMap((chatId) =>
-      messages.filter((item): item is NonNullable<typeof item> => item !== null).map(async (item) => {
-        if (commitStore.wasCommitDelivered(payload.repository.full_name, item.sha, chatId)) return;
-        const skip = await isPreviouslyDeliveredPullRequestMerge({ repository: payload.repository.full_name, ref: payload.ref, sha: item.sha, token: githubApiToken, mergeTreeSha: item.mergeTreeSha, parentShas: item.parentShas, wasDelivered: (sha) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId), wasTreeDelivered: (tree) => commitStore.wasTreeDelivered(payload.repository.full_name, tree, chatId) });
-        if (skip) return;
-        await bot.telegram.sendMessage(chatId, item.text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
-        commitStore.markCommitDelivered(payload.repository.full_name, item.sha, chatId, item.mergeTreeSha);
-      }),
-    ),
-  );
-
-  results.forEach((result) => {
-    if (result.status === "rejected") {
-      console.error("GitHub commit notification failed", result.reason);
-    }
+  const failures = await deliverGitHubCommitMessages({
+    repository: payload.repository.full_name,
+    ref: payload.ref,
+    token: githubApiToken,
+    chatIds: [...githubCommitChatIds],
+    messages: messages.filter((item): item is NonNullable<typeof item> => item !== null),
+    wasDelivered: (sha, chatId) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId),
+    wasTreeDelivered: (tree, chatId) => commitStore.wasTreeDelivered(payload.repository.full_name, tree, chatId),
+    markDelivered: (sha, chatId, tree) => commitStore.markCommitDelivered(payload.repository.full_name, sha, chatId, tree),
+    send: (chatId, text) => bot.telegram.sendMessage(chatId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } }),
   });
+  failures.forEach((error) => console.error("GitHub commit notification failed", error));
 }
 
 function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis): string {

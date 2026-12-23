@@ -1,6 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isPreviouslyDeliveredPullRequestMerge } from "../dist/github-duplicates.js";
+import { deliverGitHubCommitMessages, isPreviouslyDeliveredPullRequestMerge } from "../dist/github-duplicates.js";
+
+test("delivers source before checking its merge in the same push", async () => {
+  const delivered = new Set();
+  const sent = [];
+  const fetchImpl = async (url) => new Response(JSON.stringify(
+    url.endsWith("/commits/merge/pulls")
+      ? [{ number: 251, merged_at: "2026-12-23T21:43:35Z", merge_commit_sha: "merge", commits: 1 }]
+      : url.endsWith("/pulls/251/commits?per_page=100")
+        ? [{ sha: "source" }]
+        : [],
+  ), { status: 200 });
+  const failures = await deliverGitHubCommitMessages({
+    repository: "Luden-Labs-Ltd/bgu-entrepreneurship",
+    ref: "refs/heads/main",
+    token: "test-token",
+    chatIds: [42],
+    messages: [{ sha: "source", text: "source" }, { sha: "merge", text: "merge" }],
+    wasDelivered: (sha, chatId) => delivered.has(`${chatId}:${sha}`),
+    wasTreeDelivered: () => false,
+    markDelivered: (sha, chatId) => { delivered.add(`${chatId}:${sha}`); },
+    send: async (_chatId, text) => { sent.push(text); },
+    fetchImpl,
+  });
+  assert.deepEqual(failures, []);
+  assert.deepEqual(sent, ["source"]);
+});
 
 test("suppresses a squash commit with a tree already announced when PR metadata is unavailable", async () => {
   const base = { repository: "Luden-Labs-Ltd/bgu-entrepreneurship", ref: "refs/heads/main", sha: "squash", mergeTreeSha: "tree-bgu-160", wasDelivered: () => false, fetchImpl: async () => new Response("forbidden", { status: 403 }) };

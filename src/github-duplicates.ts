@@ -56,3 +56,44 @@ export async function isPreviouslyDeliveredPullRequestMerge(input: {
   }
   return false;
 }
+
+export async function deliverGitHubCommitMessages(input: {
+  repository: string;
+  ref?: string;
+  token?: string;
+  chatIds: number[];
+  messages: { sha: string; text: string; mergeTreeSha?: string; parentShas?: string[] }[];
+  wasDelivered: (sha: string, chatId: number) => boolean;
+  wasTreeDelivered: (treeSha: string, chatId: number) => boolean;
+  markDelivered: (sha: string, chatId: number, treeSha?: string) => void;
+  send: (chatId: number, text: string) => Promise<unknown>;
+  fetchImpl?: typeof fetch;
+}): Promise<unknown[]> {
+  const failures: unknown[] = [];
+  await Promise.all(input.chatIds.map(async (chatId) => {
+    // Delivery order matters: a merge in this push must see its source commits
+    // marked as delivered before duplicate detection runs.
+    for (const item of input.messages) {
+      try {
+        if (input.wasDelivered(item.sha, chatId)) continue;
+        const skip = await isPreviouslyDeliveredPullRequestMerge({
+          repository: input.repository,
+          ref: input.ref,
+          sha: item.sha,
+          token: input.token,
+          mergeTreeSha: item.mergeTreeSha,
+          parentShas: item.parentShas,
+          wasDelivered: (sha) => input.wasDelivered(sha, chatId),
+          wasTreeDelivered: (tree) => input.wasTreeDelivered(tree, chatId),
+          fetchImpl: input.fetchImpl,
+        });
+        if (skip) continue;
+        await input.send(chatId, item.text);
+        input.markDelivered(item.sha, chatId, item.mergeTreeSha);
+      } catch (error) {
+        failures.push(error);
+      }
+    }
+  }));
+  return failures;
+}
