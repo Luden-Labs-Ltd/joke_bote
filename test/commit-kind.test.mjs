@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
 
 test("classifies API throttling and private documentation as technical protection", () => {
   for (const summary of [
@@ -111,6 +111,18 @@ test("distinguishes test-only and documentation-only changes without AI", () => 
   }
 });
 
+test("support-only analysis can use diff while keeping the support scope explicit", () => {
+  const files = [
+    { filename: "frontend/src/pages/student/__tests__/HarborPageLeagueOn.test.tsx", patch: "@@ -0,0 +1 @@\n+test('league flag', () => {})" },
+    { filename: "docs/development/qa.md", patch: "@@ -1 +1 @@\n-old\n+new" },
+  ];
+  assert.match(formatSupportDiff(files), /HarborPageLeagueOn\.test\.tsx/);
+  assert.match(formatSupportDiff(files), /docs\/development\/qa\.md/);
+  assert.equal(isGroundedSupportSummary("В тестах проверена работа флага лиги на экране гавани.", "tests"), true);
+  assert.equal(isGroundedSupportSummary("Добавлена новая возможность лиги.", "tests"), false);
+  assert.equal(isGroundedSupportSummary("В тестах и документации уточнён сценарий входа в DEV.", "tests_docs"), true);
+});
+
 test("treats QA load scripts and verification runner as supporting work", () => {
   const files = [
     "scripts/qa/bgu-131-load.cjs",
@@ -199,4 +211,7 @@ test("author insight excludes the new support-only summaries", async () => {
     const result = await generateAuthorInsight("Alice", activity, "unused", "unused");
     assert.deepEqual(result.evidence, []);
   }
+  const activity = { activeDays: 1, repositoryCount: 1, days: [], repositories: [], recent: [{ sha: "a".repeat(40), purpose: "tests", summary: "В тестах проверена работа флага лиги на экране гавани." }] };
+  const result = await generateAuthorInsight("Alice", activity, "unused", "unused");
+  assert.deepEqual(result.evidence, []);
 });

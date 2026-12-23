@@ -32,6 +32,12 @@ export function formatCodeDiff(files: { filename: string; patch?: string }[] | u
   return compact.length < 80_000 ? compact : compact.slice(0, 80_000);
 }
 
+export function formatSupportDiff(files: { filename: string; patch?: string }[] | undefined): string {
+  const supportFiles = (files ?? []).filter((file) => fileKind(file.filename) !== "code" && file.patch);
+  const compact = supportFiles.map((file) => `Файл: ${file.filename}\n${file.patch!.split("\n").filter((line) => !line.startsWith(" ")).join("\n")}`).join("\n\n");
+  return compact.length <= 60_000 ? compact : "";
+}
+
 export function formatQaRuntimeDiff(files: { filename: string; patch?: string }[] | undefined): string {
   const full = (files ?? [])
     .filter((file) => /(^|\/)qa\/.*\.[cm]?[jt]sx?$/.test(file.filename.toLowerCase())

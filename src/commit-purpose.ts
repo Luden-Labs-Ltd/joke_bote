@@ -26,6 +26,16 @@ export function supportOnlyPurpose(files: { filename: string }[] | undefined, ki
   return "tests_docs";
 }
 
+export function isGroundedSupportSummary(summary: string, purpose: CommitPurpose): boolean {
+  const supportScope = purpose === "tests"
+    ? /^(?:В тестах|Тесты|Проверки|Тестовые)/i
+    : purpose === "docs"
+      ? /^(?:В документации|Документация|Документированы)/i
+      : /^(?:В тестах и документации|Тесты и документация|QA-проверки и документация)/i;
+  return supportScope.test(summary)
+    && !/(?:добавлен[аоы]?|реализован[аоы]?|внедрен[аоы]?)\s+(?:нов[а-яё]*\s+)?(?:возможност|функци|функциональност)/i.test(summary);
+}
+
 export function parseCommitPurpose(value: unknown): CommitPurpose | undefined {
   return value === "feature" || value === "fix" || value === "refactor" || value === "performance" || value === "maintenance" || value === "unknown"
     ? value : undefined;
