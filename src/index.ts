@@ -3,6 +3,7 @@ import { alertView } from "./alert-view.js";
 import dotenv from "dotenv";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { allowRequest } from "./api-guard.js";
 import { createServer } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { dirname } from "node:path";
@@ -491,6 +492,7 @@ process.once("SIGTERM", () => bot.stop("SIGTERM"));
 
 function startWebhookServer(): void {
   createServer(async (request, response) => {
+    if (!allowRequest(request, response)) return;
     if (request.method === "POST" && (request.url === "/webhooks/sentry" || request.url === "/webhooks/traffic" || request.url === "/webhooks/railway")) {
       const alerts = request.url === "/webhooks/railway" ? railwayAlerts : sentryAlerts;
       if (!alerts) {
