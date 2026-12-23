@@ -1,7 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+
+test("classifies ordered commit delivery as a duplicate notification fix", () => {
+  const analysis = { purpose: "refactor", summary: "Добавлена функция deliverGitHubCommitMessages для упорядоченной доставки уведомлений о коммитах в порядке их следования в пуше." };
+  const files = [{ filename: "src/github-duplicates.ts", patch: "+    for (const item of input.messages) {\n+        await input.send(chatId, item.text);\n+        input.markDelivered(item.sha, chatId, item.mergeTreeSha);" }];
+  assert.deepEqual(normalizeCommitDeliveryPurpose(analysis, files), {
+    purpose: "fix",
+    summary: "Исправлено дублирование уведомлений: коммиты одного пуша теперь отправляются по порядку, до проверки merge-коммита.",
+  });
+  assert.deepEqual(normalizeCommitDeliveryPurpose(analysis, [{ filename: "src/github-duplicates.ts", patch: "+export function helper() {}" }]), analysis);
+});
 
 test("classifies API throttling and private documentation as technical protection", () => {
   for (const summary of [

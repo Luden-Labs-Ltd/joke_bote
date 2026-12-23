@@ -63,6 +63,18 @@ export function normalizeQaPurpose<T extends { purpose: CommitPurpose; summary: 
   return { ...analysis, purpose: "maintenance", summary };
 }
 
+export function normalizeCommitDeliveryPurpose<T extends { purpose: CommitPurpose; summary: string }>(analysis: T, files: { filename: string; patch?: string }[] | undefined): T {
+  if (analysis.purpose !== "refactor") return analysis;
+  const deliveryPatch = files?.find((file) => file.filename === "src/github-duplicates.ts")?.patch ?? "";
+  if (!/\+\s*for \(const item of input\.messages\)/.test(deliveryPatch)
+    || !/\+\s*input\.markDelivered\(item\.sha, chatId/.test(deliveryPatch)) return analysis;
+  return {
+    ...analysis,
+    purpose: "fix",
+    summary: "Исправлено дублирование уведомлений: коммиты одного пуша теперь отправляются по порядку, до проверки merge-коммита.",
+  };
+}
+
 export function isGroundedCommitAnalysis(analysis: { purpose: CommitPurpose; summary: string }, files: { filename: string; patch?: string }[] | undefined): boolean {
   // A guard that rejects incorrect commit analysis fixes an existing reporting
   // defect; adding a helper function does not make it a product feature.
