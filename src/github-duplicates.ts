@@ -3,6 +3,8 @@ export async function isPreviouslyDeliveredPullRequestMerge(input: {
   ref?: string;
   sha: string;
   token?: string;
+  mergeTreeSha?: string;
+  parentShas?: string[];
   wasDelivered: (sha: string) => boolean;
   fetchImpl?: typeof fetch;
 }): Promise<boolean> {
@@ -13,6 +15,17 @@ export async function isPreviouslyDeliveredPullRequestMerge(input: {
   const headers = { Accept: "application/vnd.github+json", Authorization: `Bearer ${input.token}`, "User-Agent": "manager-bot", "X-GitHub-Api-Version": "2022-11-28" };
   const request = input.fetchImpl ?? fetch;
   try {
+    // A regular two-parent merge may have the exact tree of its delivered
+    // source parent. Commit data requires only repository read access, unlike
+    // PR metadata, which can be unavailable to a fine-grained token.
+    const sourceSha = input.parentShas?.length === 2 ? input.parentShas[1] : undefined;
+    if (sourceSha && input.mergeTreeSha && input.wasDelivered(sourceSha)) {
+      const source = await request(`${base}/commits/${encodeURIComponent(sourceSha)}`, { headers });
+      if (source.ok) {
+        const detail = (await source.json()) as { commit?: { tree?: { sha?: string } } };
+        if (detail.commit?.tree?.sha === input.mergeTreeSha) return true;
+      }
+    }
     const associated = await request(`${base}/commits/${encodeURIComponent(input.sha)}/pulls`, { headers });
     if (!associated.ok) return false;
     const pulls = (await associated.json()) as { number: number; merged_at: string | null; merge_commit_sha: string | null; commits?: number | null }[];

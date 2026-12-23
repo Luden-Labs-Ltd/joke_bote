@@ -15,6 +15,11 @@ test("classifies API throttling and private documentation as technical protectio
   assert.equal(normalizeInfrastructurePurpose({ purpose: "feature", summary: "Добавлена группировка инцидентов и сводка по тестовым стендам." }).purpose, "feature");
 });
 
+test("does not present a push delivery priority adjustment as a new feature", () => {
+  assert.equal(normalizeInfrastructurePurpose({ purpose: "feature", summary: "Изменена отправка push-уведомлений о приглашениях с нормального приоритета на высокий." }).purpose, "maintenance");
+  assert.equal(normalizeInfrastructurePurpose({ purpose: "feature", summary: "Добавлен текстовый режим сеанса с push-уведомлениями высокого приоритета." }).purpose, "feature");
+});
+
 test("rejects a security change mislabeled as refactoring or deletion of stored data", () => {
   const files = [
     { filename: "apps/backend/src/http-errors.module.ts", patch: "+new BadRequestException('Bad Request')" },
@@ -24,6 +29,7 @@ test("rejects a security change mislabeled as refactoring or deletion of stored 
   assert.equal(isGroundedCommitAnalysis({ purpose: "maintenance", summary: "Удалены чувствительные данные из логов и базы данных." }, files), false);
   assert.equal(isGroundedCommitAnalysis({ purpose: "maintenance", summary: "Ограничена запись чувствительных данных в новые журналы и добавлена проверка идентификаторов." }, files), true);
   assert.equal(isGroundedCommitAnalysis({ purpose: "refactor", summary: "Перестроена внутренняя структура модуля без изменения поведения." }, files), true);
+  assert.equal(isGroundedCommitAnalysis({ purpose: "refactor", summary: "Усилена безопасность аутентификации за счёт проверки подписи refresh-токенов." }, files), false);
 });
 
 test("does not call a commit-analysis correctness fix a new feature", () => {

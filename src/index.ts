@@ -628,12 +628,12 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     if (!apiFilesComplete) details.files = files;
     const analysis = await summarizeGitHubCommit(payload, commit, details, kind);
     commitStore.setAnalysis(payload.repository.full_name, commit.id, analysis.summary, analysis.purpose);
-    return { sha: commit.id, text: formatGitHubCommitMessage(payload, commit, analysis) };
+    return { sha: commit.id, text: formatGitHubCommitMessage(payload, commit, analysis), mergeTreeSha: details.commit?.tree?.sha, parentShas: details.parents?.map((parent) => parent.sha) };
   }));
   const results = await Promise.allSettled(
     [...githubCommitChatIds].flatMap((chatId) =>
-      messages.filter((item): item is { sha: string; text: string } => item !== null).map(async (item) => {
-        const skip = await isPreviouslyDeliveredPullRequestMerge({ repository: payload.repository.full_name, ref: payload.ref, sha: item.sha, token: githubApiToken, wasDelivered: (sha) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId) });
+      messages.filter((item): item is NonNullable<typeof item> => item !== null).map(async (item) => {
+        const skip = await isPreviouslyDeliveredPullRequestMerge({ repository: payload.repository.full_name, ref: payload.ref, sha: item.sha, token: githubApiToken, mergeTreeSha: item.mergeTreeSha, parentShas: item.parentShas, wasDelivered: (sha) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId) });
         if (skip) return;
         await bot.telegram.sendMessage(chatId, item.text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
         commitStore.markCommitDelivered(payload.repository.full_name, item.sha, chatId);
@@ -724,6 +724,8 @@ const githubCommitSummaryInstructions = [
   "Если код устраняет ошибочную классификацию или недостоверное описание коммитов, это исправление ошибки, даже если добавлена новая функция проверки.",
   "Устранение повторных уведомлений об уже отправленных изменениях — исправление ошибки, а не новая возможность.",
   "Ограничение частоты API-запросов и закрытие служебной документации относятся к технической защите сервиса, а не к новой пользовательской возможности: выбирай maintenance, если других продуктовых изменений нет.",
+  "Изменение приоритета доставки уже существующих push-уведомлений — техническое изменение, а не новая возможность.",
+  "Если исправлена проверка подписи токена или вход с известным паролем, выбирай fix, а не refactor: поведение авторизации изменилось.",
   "СТРОГО пиши только по-русски, даже если исходные данные написаны на английском. Молча переводи их смысл на русский.",
   "Английские слова допустимы только в названиях файлов, классов, функций и других технических идентификаторах; английских предложений быть не должно.",
   "Опиши конкретное изменение из diff одним предложением. Укажи, если изменение относится только к тестам, документации или настройкам.",
@@ -2040,6 +2042,8 @@ type GitHubCommit = {
 type GitHubCommitDetails = {
   stats?: { additions: number; deletions: number; total: number };
   files?: GitHubCommitFile[];
+  commit?: { tree?: { sha?: string } };
+  parents?: { sha: string }[];
 };
 
 type GitHubCommitFile = {

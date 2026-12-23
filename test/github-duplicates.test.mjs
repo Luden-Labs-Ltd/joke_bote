@@ -40,3 +40,16 @@ test("suppresses a delivered merge commit on main or stage when associated PR om
   assert.equal(calls.length, 6);
   assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, wasDelivered: () => false, ref: "refs/heads/stage" }), false);
 });
+
+test("recognizes an already delivered merge from matching commit trees when PR metadata is unavailable", async () => {
+  const fetchImpl = async (url) => url.endsWith("/commits/source")
+    ? new Response(JSON.stringify({ commit: { tree: { sha: "same-tree" } } }), { status: 200 })
+    : new Response("forbidden", { status: 403 });
+  const base = {
+    repository: "Luden-Labs-Ltd/BookOfLifeV2", ref: "refs/heads/stage", sha: "merge", token: "test-token",
+    mergeTreeSha: "same-tree", parentShas: ["base", "source"], wasDelivered: (sha) => sha === "source", fetchImpl,
+  };
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge(base), true);
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, mergeTreeSha: "changed-tree" }), false);
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, wasDelivered: () => false }), false);
+});

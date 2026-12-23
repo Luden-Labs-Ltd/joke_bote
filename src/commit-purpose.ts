@@ -37,7 +37,9 @@ export function normalizeInfrastructurePurpose<T extends { purpose: CommitPurpos
   const requestLimit = /огранич[а-яё]*\s+(?:частот[а-яё]*|количеств[а-яё]*|частых|чрезмерных)\s+[^.!?]{0,55}запрос/i.test(summary)
     || /запрос[а-яё]*\s+[^.!?]{0,35}огранич[а-яё]*\s+(?:по\s+ip|частот)/i.test(summary);
   const docsRestriction = /(?:огранич[а-яё]*|отключ[а-яё]*|закры[а-яё]*|сокры[а-яё]*)\s+[^.!?]{0,65}(?:документац|swagger|openapi|redoc)/i.test(summary);
-  return requestLimit || docsRestriction ? { ...analysis, purpose: "maintenance" } : analysis;
+  const priorityAdjustment = /^(?:изменен[аоы]?|поменян[аоы]?|настроен[аоы]?|повышен[аоы]?)\s+[^.!?]{0,140}/i.test(summary);
+  const pushPriority = priorityAdjustment && /(?:push|пуш)[^.!?]{0,90}приоритет|приоритет[^.!?]{0,90}(?:push|пуш)/i.test(summary);
+  return requestLimit || docsRestriction || pushPriority ? { ...analysis, purpose: "maintenance" } : analysis;
 }
 
 export function isGroundedCommitAnalysis(analysis: { purpose: CommitPurpose; summary: string }, files: { filename: string; patch?: string }[] | undefined): boolean {
@@ -48,7 +50,7 @@ export function isGroundedCommitAnalysis(analysis: { purpose: CommitPurpose; sum
   }
   // Validation and protection of private data change runtime behavior, even when
   // the implementation also reorganizes code.
-  if (analysis.purpose === "refactor" && /валидац|провер[кя]|чувствительн|персональн|утечк/i.test(analysis.summary)) {
+  if (analysis.purpose === "refactor" && /валидац|провер[кя]|чувствительн|персональн|утечк|безопасност|аутентификац|подпис[ьа]/i.test(analysis.summary)) {
     return false;
   }
 
