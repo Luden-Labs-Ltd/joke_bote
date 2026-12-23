@@ -16,7 +16,7 @@ import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
 import { classifyCommitFiles, fileKind, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, normalizeInfrastructurePurpose, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
 initSentry();
@@ -681,7 +681,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
 
   try {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const analysis = normalizeInfrastructurePurpose(await summarizeGitHubCommitWithGemini(payload, commit, changeDetails, attempt));
+      const analysis = normalizeQaPurpose(normalizeInfrastructurePurpose(await summarizeGitHubCommitWithGemini(payload, commit, changeDetails, attempt)), changeDetails.files);
       if (isCompleteRussianCommitAnalysis(analysis) && isGroundedCommitAnalysis(analysis, changeDetails.files)) {
         return limitGitHubCommitAnalysis(analysis);
       }
@@ -720,6 +720,8 @@ const githubCommitSummaryInstructions = [
   "Выбери purpose: feature — добавлено новое поведение или возможность для пользователя; fix — исправлено существовавшее неверное поведение; refactor — перестроен код без изменения поведения; performance — улучшена скорость или расход ресурсов; maintenance — изменены настройки, сборка или внутренняя инфраструктура; unknown — diff не позволяет уверенно выбрать один тип.",
   "Оцени реальное изменение, а не сообщение коммита. Документация и тесты рядом с кодом не превращают новую возможность в рефакторинг.",
   "Изменения только в логике QA-стенда, тестах и настройках не являются новой продуктовой возможностью; опиши их как техническое изменение.",
+  "Синтетическая практика, доступная только в изолированной QA-сборке, не является новой продуктовой возможностью: обязательно укажи QA-стенд и выбери maintenance.",
+  "Изменение условий учёта трафика или расписания оповещений меняет поведение и не является рефакторингом.",
   "Не выбирай feature только потому, что добавлены строки. Если в diff есть несколько независимых изменений разных типов, выбери unknown.",
   "Если код устраняет ошибочную классификацию или недостоверное описание коммитов, это исправление ошибки, даже если добавлена новая функция проверки.",
   "Устранение повторных уведомлений об уже отправленных изменениях — исправление ошибки, а не новая возможность.",

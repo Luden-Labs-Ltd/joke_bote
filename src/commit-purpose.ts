@@ -42,6 +42,17 @@ export function normalizeInfrastructurePurpose<T extends { purpose: CommitPurpos
   return requestLimit || docsRestriction || pushPriority ? { ...analysis, purpose: "maintenance" } : analysis;
 }
 
+export function normalizeQaPurpose<T extends { purpose: CommitPurpose; summary: string }>(analysis: T, files: { filename: string; patch?: string }[] | undefined): T {
+  if (analysis.purpose !== "feature" || !/синтетическ[а-яё]*\s+предложен|предложен[а-яё]*\s+синтетическ/i.test(analysis.summary)) return analysis;
+  const qaDocument = files?.some((file) => file.filename === "docs/features/synthetic-suggestions.md" && /isolated QA build/i.test(file.patch ?? ""));
+  const practiceCode = files?.some((file) => fileKind(file.filename) === "code" && file.filename.includes("suggestion-practice"));
+  if (!qaDocument || !practiceCode) return analysis;
+  const summary = /\bQA\b|стенд/i.test(analysis.summary)
+    ? analysis.summary
+    : `В изолированном QA-стенде ${analysis.summary.replace(/^./, (letter) => letter.toLocaleLowerCase("ru"))}`;
+  return { ...analysis, purpose: "maintenance", summary };
+}
+
 export function isGroundedCommitAnalysis(analysis: { purpose: CommitPurpose; summary: string }, files: { filename: string; patch?: string }[] | undefined): boolean {
   // A guard that rejects incorrect commit analysis fixes an existing reporting
   // defect; adding a helper function does not make it a product feature.
@@ -51,6 +62,9 @@ export function isGroundedCommitAnalysis(analysis: { purpose: CommitPurpose; sum
   // Validation and protection of private data change runtime behavior, even when
   // the implementation also reorganizes code.
   if (analysis.purpose === "refactor" && /валидац|провер[кя]|чувствительн|персональн|утечк|безопасност|аутентификац|подпис[ьа]/i.test(analysis.summary)) {
+    return false;
+  }
+  if (analysis.purpose === "refactor" && /(?:базов[а-яё]*\s+уровн[а-яё]*\s+трафик|(?:уч[её]т|исчислен|расч[её]т)[^.!?]{0,80}(?:трафик|кеширован|кэширован))/i.test(analysis.summary)) {
     return false;
   }
 

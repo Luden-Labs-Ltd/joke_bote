@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, normalizeInfrastructurePurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
 
 test("classifies API throttling and private documentation as technical protection", () => {
   for (const summary of [
@@ -20,6 +20,19 @@ test("does not present a push delivery priority adjustment as a new feature", ()
   assert.equal(normalizeInfrastructurePurpose({ purpose: "feature", summary: "Добавлен текстовый режим сеанса с push-уведомлениями высокого приоритета." }).purpose, "feature");
 });
 
+test("keeps isolated synthetic suggestion practice out of product features", () => {
+  const files = [
+    { filename: "apps/backend/src/student-work/services/suggestion-practice.service.ts", patch: "+saveSyntheticVersion()" },
+    { filename: "apps/frontend/src/features/suggestion-practice/index.tsx", patch: "+VITE_SUGGESTION_PRACTICE" },
+    { filename: "docs/features/synthetic-suggestions.md", patch: "+In the isolated QA build, sign in with an enrolled student fixture" },
+  ];
+  assert.deepEqual(normalizeQaPurpose({ purpose: "feature", summary: "Добавлено сохранение правок синтетических предложений на бэкенде и в интерфейсе." }, files), {
+    purpose: "maintenance",
+    summary: "В изолированном QA-стенде добавлено сохранение правок синтетических предложений на бэкенде и в интерфейсе.",
+  });
+  assert.equal(normalizeQaPurpose({ purpose: "feature", summary: "Добавлено сохранение правок синтетических предложений." }, files.slice(0, 2)).purpose, "feature");
+});
+
 test("rejects a security change mislabeled as refactoring or deletion of stored data", () => {
   const files = [
     { filename: "apps/backend/src/http-errors.module.ts", patch: "+new BadRequestException('Bad Request')" },
@@ -30,6 +43,7 @@ test("rejects a security change mislabeled as refactoring or deletion of stored 
   assert.equal(isGroundedCommitAnalysis({ purpose: "maintenance", summary: "Ограничена запись чувствительных данных в новые журналы и добавлена проверка идентификаторов." }, files), true);
   assert.equal(isGroundedCommitAnalysis({ purpose: "refactor", summary: "Перестроена внутренняя структура модуля без изменения поведения." }, files), true);
   assert.equal(isGroundedCommitAnalysis({ purpose: "refactor", summary: "Усилена безопасность аутентификации за счёт проверки подписи refresh-токенов." }, files), false);
+  assert.equal(isGroundedCommitAnalysis({ purpose: "refactor", summary: "Исчисление базового уровня трафика и учет кешированных ответов в TrafficMeter." }, [{ filename: "apps/backend/src/inbound.ts", patch: "-if (this.noisy)\n+if (this.sourceBurst)" }]), false);
 });
 
 test("does not call a commit-analysis correctness fix a new feature", () => {
