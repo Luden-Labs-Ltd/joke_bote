@@ -45,6 +45,12 @@ export function formatSupportDiff(files: { filename: string; patch?: string }[] 
   return compact.length <= 60_000 ? compact : "";
 }
 
+export function hasUnavailableSupportDiff(files: { filename: string; patch?: string }[] | undefined): boolean {
+  return !files?.length || files.some((file) => fileKind(file.filename) !== "code"
+    && !file.patch
+    && !/\.(?:avif|gif|jpe?g|png|webp|ico|mp3|m4a|ogg|wav|mp4|webm|woff2?|ttf|otf)$/i.test(file.filename));
+}
+
 export function formatQaRuntimeDiff(files: { filename: string; patch?: string }[] | undefined): string {
   const full = (files ?? [])
     .filter((file) => /(^|\/)qa\/.*\.[cm]?[jt]sx?$/.test(file.filename.toLowerCase())

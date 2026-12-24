@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
 import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
 
 test("keeps corrections to existing mobile behavior out of feature and refactor", () => {
@@ -150,6 +150,9 @@ test("support-only analysis can use diff while keeping the support scope explici
   ];
   assert.match(formatSupportDiff(files), /HarborPageLeagueOn\.test\.tsx/);
   assert.match(formatSupportDiff(files), /docs\/development\/qa\.md/);
+  assert.equal(hasUnavailableSupportDiff(files), false);
+  assert.equal(hasUnavailableSupportDiff([...files, { filename: "docs/features/images/student-guide.png" }]), false);
+  assert.equal(hasUnavailableSupportDiff([...files, { filename: "docs/features/student-catalog.md" }]), true);
   assert.equal(isGroundedSupportSummary("В тестах проверена работа флага лиги на экране гавани.", "tests"), true);
   assert.equal(isGroundedSupportSummary("Добавлена новая возможность лиги.", "tests"), false);
   assert.equal(isGroundedSupportSummary("В тестах и документации уточнён сценарий входа в DEV.", "tests_docs"), true);

@@ -15,7 +15,7 @@ import { SentryAlerts } from "./sentry-alerts.js";
 import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
-import { classifyCommitFiles, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
+import { classifyCommitFiles, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
 import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
@@ -661,7 +661,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
     const purpose = supportOnlyPurpose(changeDetails.files, kind) ?? "unknown";
     const fallback = `${commitPurposeLabel(purpose)}. Изменений кода приложения в этом коммите нет.`;
     const supportDiff = formatSupportDiff(changeDetails.files);
-    if (!supportDiff || changeDetails.files?.some((file) => !file.patch) || !hasGeminiAccess()) {
+    if (!supportDiff || hasUnavailableSupportDiff(changeDetails.files) || !hasGeminiAccess()) {
       return { purpose, summary: fallback };
     }
     try {
