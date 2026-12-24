@@ -15,7 +15,7 @@ import { SentryAlerts } from "./sentry-alerts.js";
 import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
-import { classifyCommitFiles, fileKind, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
+import { classifyCommitFiles, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
 import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
@@ -679,8 +679,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
   if (kind === "unknown") {
     return { purpose: "unknown", summary: summarizeUnverifiedDiff(changeDetails.files) };
   }
-  if (!changeDetails.files?.some((file) => file.patch)
-    || changeDetails.files.some((file) => fileKind(file.filename) === "code" && !file.patch)) {
+  if (hasUnavailableCodeDiff(changeDetails.files)) {
     return { purpose: "unknown", summary: summarizeUnverifiedDiff(changeDetails.files) };
   }
   if (formatCodeDiff(changeDetails.files).length >= 80_000) {

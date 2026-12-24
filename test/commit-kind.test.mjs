@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
 import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
 
 test("keeps corrections to existing mobile behavior out of feature and refactor", () => {
@@ -203,6 +203,18 @@ test("large code diff keeps every changed line when context alone exceeds the li
   assert.match(result, /\+new behavior/);
   assert.match(result, /Файл: src\/last\.ts/);
   assert.match(result, /\+new ending/);
+});
+
+test("binary artwork does not hide readable product changes", () => {
+  const files = [
+    { filename: "frontend/src/widgets/opponent-reel/ui/OpponentReel.tsx", patch: "+export function OpponentReel() {}" },
+    { filename: "frontend/src/widgets/opponent-reel/assets/harbor/wheel.webp" },
+    { filename: "frontend/src/widgets/opponent-reel/assets/sfx/chime.mp3" },
+  ];
+  assert.equal(hasUnavailableCodeDiff(files), false);
+  assert.equal(hasUnavailableCodeDiff([...files, { filename: "frontend/src/widgets/opponent-reel/engine/scene.ts" }]), true);
+  assert.equal(hasUnavailableCodeDiff(files.slice(1)), true);
+  assert.match(formatCodeDiff(files), /OpponentReel\.tsx/);
 });
 
 test("QA runtime changes remain visible to the summary without treating QA tests as product code", () => {

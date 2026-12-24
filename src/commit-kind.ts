@@ -24,6 +24,13 @@ export function fileKind(filename: string): FileKind {
   return "code";
 }
 
+export function hasUnavailableCodeDiff(files: { filename: string; patch?: string }[] | undefined): boolean {
+  return !files?.some((file) => fileKind(file.filename) === "code" && file.patch)
+    || files.some((file) => fileKind(file.filename) === "code"
+      && !file.patch
+      && !/\.(?:avif|gif|jpe?g|png|webp|ico|mp3|m4a|ogg|wav|mp4|webm|woff2?|ttf|otf)$/i.test(file.filename));
+}
+
 export function formatCodeDiff(files: { filename: string; patch?: string }[] | undefined): string {
   const codeFiles = (files ?? []).filter((file) => fileKind(file.filename) === "code" && file.patch);
   const full = codeFiles.map((file) => `Файл: ${file.filename}\n${file.patch}`).join("\n\n");
