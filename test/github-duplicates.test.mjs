@@ -92,3 +92,15 @@ test("recognizes an already delivered merge from matching commit trees when PR m
   assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, mergeTreeSha: "changed-tree" }), false);
   assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, wasDelivered: () => false }), false);
 });
+
+test("suppresses a merge when every source-side commit was delivered and PR metadata is unavailable", async () => {
+  const fetchImpl = async (url) => url.includes("/compare/base...source")
+    ? new Response(JSON.stringify({ total_commits: 2, commits: [{ sha: "source-one" }, { sha: "source" }] }), { status: 200 })
+    : new Response("forbidden", { status: 403 });
+  const base = {
+    repository: "Luden-Labs-Ltd/bgu-entrepreneurship", ref: "refs/heads/main", sha: "merge", token: "test-token",
+    parentShas: ["base", "source"], wasDelivered: (sha) => ["source-one", "source"].includes(sha), fetchImpl,
+  };
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge(base), true);
+  assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, wasDelivered: (sha) => sha === "source" }), false);
+});

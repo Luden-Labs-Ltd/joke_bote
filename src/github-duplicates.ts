@@ -30,6 +30,20 @@ export async function isPreviouslyDeliveredPullRequestMerge(input: {
         if (detail.commit?.tree?.sha === input.mergeTreeSha) return true;
       }
     }
+    // A merge tree changes when main advanced after the source branch split.
+    // Compare both parents to find the exact source-side commits without
+    // relying on PR metadata access, which can be absent for a fine-grained token.
+    const baseSha = input.parentShas?.length === 2 ? input.parentShas[0] : undefined;
+    if (baseSha && sourceSha && input.wasDelivered(sourceSha)) {
+      const comparison = await request(`${base}/compare/${encodeURIComponent(baseSha)}...${encodeURIComponent(sourceSha)}`, { headers });
+      if (comparison.ok) {
+        const detail = (await comparison.json()) as { total_commits?: number; commits?: { sha: string }[] };
+        const commits = detail.commits;
+        if (commits && Number.isInteger(detail.total_commits) && detail.total_commits! > 0 && detail.total_commits! <= 250 &&
+          commits.length === detail.total_commits && commits.at(-1)?.sha === sourceSha &&
+          commits.every((item) => input.wasDelivered(item.sha))) return true;
+      }
+    }
     const associated = await request(`${base}/commits/${encodeURIComponent(input.sha)}/pulls`, { headers });
     if (!associated.ok) return false;
     const pulls = (await associated.json()) as { number: number; merged_at: string | null; merge_commit_sha: string | null; commits?: number | null }[];
