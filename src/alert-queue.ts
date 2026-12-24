@@ -1,4 +1,4 @@
-import type { IncidentFeed, Signal } from "./incident-feed.js";
+import { deliverCriticalSignal, type IncidentFeed, type Signal } from "./incident-feed.js";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import Database from "better-sqlite3";
@@ -25,6 +25,7 @@ export class AlertQueue {
   feed?: IncidentFeed;
 
   protected enqueue(alert: Alert, now: number): number {
+    if (alert.signal && !deliverCriticalSignal(alert.signal)) return 204;
     if (this.feed && alert.signal) return this.feed.accept(alert.key, alert.text, alert.signal, now);
     const insert = this.db.prepare("INSERT OR IGNORE INTO deliveries(key, chat, text, next) VALUES (?, ?, ?, ?)");
     this.db.transaction((item: Alert) => {

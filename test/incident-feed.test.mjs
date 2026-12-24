@@ -74,7 +74,7 @@ function setup(t, file = ":memory:") {
   }
   return { calls, send, rw, traffic, hook, feed, flush: (d) => feed.flush(send, start + d) };
 }
-test("Short egress disappears, CPU waits and recovery edits even across restart", async (t) => {
+test("Railway resource warnings stay out of the group across restart", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "feed-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "feed.db");
@@ -84,17 +84,14 @@ test("Short egress disappears, CPU waits and recovery edits even across restart"
   await a.flush(4 * minute);
   assert.equal(a.calls.length, 0);
   await a.flush(5 * minute + 1);
-  assert.equal(a.calls.length, 1);
+  assert.equal(a.calls.length, 0);
   a.rw("Monitor.resolved", 11 * minute, "NETWORK_TX_GB");
   a.rw("Monitor.resolved", 12 * minute, "CPU_USAGE");
   const b = setup(t, file);
   await b.flush(16 * minute);
-  assert.equal(b.calls.length, 1);
-  assert.equal(b.calls[0].edit, 71);
-  assert.match(b.calls[0].text, /ПОКАЗАТЕЛЬ В НОРМЕ/);
-  assert.match(b.calls[0].text, /CPU/);
+  assert.equal(b.calls.length, 0);
 });
-test("One silent digest across providers, signed tests excluded, no empty digest", async (t) => {
+test("Test environments produce no digest or incident messages", async (t) => {
   const a = setup(t);
   a.rw("Deployment.failed", 0, null, "staging");
   a.rw("Deployment.deployed", 1, null, "staging");
@@ -106,14 +103,9 @@ test("One silent digest across providers, signed tests excluded, no empty digest
   assert.equal(a.calls.length, 0);
   await a.flush(hour);
   await a.flush(2 * hour);
-  assert.equal(a.calls.length, 1);
-  const [v] = a.calls;
-  assert(v.silent);
-  assert.match(v.text, /✅ Shop · staging/);
-  assert.match(v.text, /✅ Ship · qa.*×1/);
-  assert.doesNotMatch(v.text, /production|abcdef/);
+  assert.equal(a.calls.length, 0);
 });
-test("One warning for multiple auth bursts but fresh critical escalation", async (t) => {
+test("Traffic suspicions and authentication bursts do not pose as critical errors", async (t) => {
   const a = setup(t);
   a.traffic("auth", 0);
   await a.flush(0);
@@ -122,16 +114,10 @@ test("One warning for multiple auth bursts but fresh critical escalation", async
   a.traffic("auth", 4 * hour);
   a.traffic("distributed", 4 * hour + 1);
   await a.flush(4 * hour + 2);
-  assert.deepEqual(
-    a.calls.map((c) => c.edit),
-    [null, 71, null, 71],
-  );
-  assert.match(a.calls[2].text, /КРИТИЧНО/);
-  assert.match(a.calls[3].text, /Срабатываний.*2/);
+  assert.equal(a.calls.length, 0);
   a.traffic("normal", 4 * hour + 3);
   await a.flush(4 * hour + 3);
-  assert.equal(a.calls.length, 6);
-  assert.match(a.calls.at(-1).text, /ПОТОК ЗАПРОСОВ В НОРМЕ/);
+  assert.equal(a.calls.length, 0);
 });
 test("Persistent crash alerts after grace, recovery during send edits the same card", async (t) => {
   const a = setup(t);
@@ -162,31 +148,56 @@ test("Sentry critical retries safely then edits on resolution", async (t) => {
   assert.equal(a.calls[1].edit, 71);
   assert.match(a.calls[1].text, /ВОССТАНОВЛЕНО/);
 });
-test("Sustained egress triggers once after 15 min", async (t) => {
+test("PROD failed deployment is critical and identifies project, service and problem", async (t) => {
+  const a = setup(t);
+  assert.equal(a.rw("Deployment.failed", 0), 202);
+  await a.flush(0);
+  assert.equal(a.calls.length, 1);
+  assert.match(a.calls[0].text, /Shop · PROD/);
+  assert.match(a.calls[0].text, /КРИТИЧНО/);
+  assert.match(a.calls[0].text, /Не удалось развернуть новую версию/);
+  assert.match(a.calls[0].text, /API/);
+});
+test("Individual Sentry errors do not reach the critical-only group", async (t) => {
+  const a = setup(t);
+  assert.equal(a.hook({ action: "triggered", data: { event: {
+    issue_id: "42", project: "9", project_slug: "Shop", environment: "production",
+    level: "error", title: "HTTP 500",
+  } } }, 0, "event_alert"), 204);
+  await a.flush(hour);
+  assert.equal(a.calls.length, 0);
+});
+test("Critical Sentry metric for a QA project stays out even if its environment says production", async (t) => {
+  const a = setup(t);
+  assert.equal(a.hook({ action: "critical", data: { metric_alert: {
+    id: "50", identifier: "51", projects: ["bgu-qa"], environment: "production",
+  } } }, 0, "metric_alert"), 204);
+  await a.flush(minute);
+  assert.equal(a.calls.length, 0);
+});
+test("Sustained egress remains a metric warning, not a critical error", async (t) => {
   const a = setup(t);
   a.rw("Monitor.triggered", 0, "NETWORK_TX_GB");
   a.rw("Monitor.triggered", 3 * minute, "NETWORK_TX_GB");
   await a.flush(15 * minute - 1);
   assert.equal(a.calls.length, 0);
   await a.flush(15 * minute);
-  assert.equal(a.calls.length, 1);
-  assert.match(a.calls[0].text, /15 мин/);
+  assert.equal(a.calls.length, 0);
 });
-test("Different PROD services and escalation are never combined with QA", async (t) => {
+test("Only a PROD OOM reaches the group", async (t) => {
   const a = setup(t);
   a.rw("Monitor.triggered", 0, "MEMORY_USAGE_GB");
   a.rw("Deployment.oom_killed", 1);
   a.traffic("source", 2, "dev");
   a.traffic("distributed", 3);
   await a.flush(4);
-  assert.equal(a.calls.length, 2);
+  assert.equal(a.calls.length, 1);
   for (const c of a.calls) assert.match(c.text, /КРИТИЧНО/);
   await a.flush(5 * minute);
-  assert.match(a.calls[2].text, /Оперативная память/);
   await a.flush(hour);
-  assert(a.calls[3].silent);
+  assert.equal(a.calls.length, 1);
 });
-test("A verified QA delivery probe is suppressed, real QA traffic is counted, unauthorized input rejected", async (t) => {
+test("Signed QA events and delivery probes are suppressed, unauthorized input rejected", async (t) => {
   const a = setup(t),
     q = new SentryAlerts(":memory:", "secret", new Set([-1]));
   q.feed = a.feed;
@@ -211,12 +222,10 @@ test("A verified QA delivery probe is suppressed, real QA traffic is counted, un
     );
     assert.equal(q.receiveTraffic({}, b, start), 401);
     const headers = { "x-traffic-signature": createHmac("sha256", key).update(b).digest("hex") };
-    for (let i = 0; i < 2; i++) assert.equal(q.receiveTraffic(headers, b, start), 202);
+    for (let i = 0; i < 2; i++) assert.equal(q.receiveTraffic(headers, b, start), 204);
   }
   await a.flush(hour);
-  assert.equal(a.calls.length, 1);
-  assert.match(a.calls[0].text, /✅ bgu-qa · dev · lesson2.*×1/);
-  assert.doesNotMatch(a.calls[0].text, /123456|проверка|событие/i);
+  assert.equal(a.calls.length, 0);
 });
 
 test("a brief isolated crash or metric disappears, a second crash alerts immediately", async (t) => {

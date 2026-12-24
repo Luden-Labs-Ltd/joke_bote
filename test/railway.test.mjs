@@ -4,7 +4,7 @@ import { RailwayAlerts, stage } from "../dist/railway.js";
 const resource = {
   workspace: { id: "ws" },
   project: { id: "p", name: "shop" },
-  environment: { id: "e", name: "dev" },
+  environment: { id: "e", name: "production" },
   service: { id: "s", name: "api" },
   deployment: { id: "d" },
 };
@@ -30,7 +30,7 @@ test("Railway isolates environments, rejects untrusted events and handles orderi
   let messages = [];
   await q.flush(async (_, m) => messages.push(m), now);
   assert.equal(messages.length, 2);
-  assert.match(messages[0], /ТЕСТОВЫЙ СТЕНД.*dev/i);
+  assert.match(messages[0], /production/i);
   assert.match(messages[0], /памяти/);
   assert.doesNotMatch(messages.join(""), /private/);
   assert.match(messages[1], /восстановлен/i);
@@ -54,19 +54,17 @@ test("volume and monitor recoveries are independent of releases", async () => {
       Buffer.from(JSON.stringify({ type, resource, timestamp: new Date(now + d).toISOString() })),
       now,
     );
-  assert.equal(event("VolumeAlert.triggered", 1), 202);
+  assert.equal(event("VolumeAlert.triggered", 1), 204);
   assert.equal(event("Deployment.deployed", 2), 204);
-  assert.equal(event("Monitor.triggered", 3), 202);
-  assert.equal(event("VolumeAlert.resolved", 4), 202);
-  assert.equal(event("Monitor.resolved", 5), 202);
+  assert.equal(event("Monitor.triggered", 3), 204);
+  assert.equal(event("VolumeAlert.resolved", 4), 204);
+  assert.equal(event("Monitor.resolved", 5), 204);
   assert.equal(event("Deployment.building", 6), 204);
   assert.equal(q.receiveRailway("abc", Buffer.from("{"), now), 400);
   assert.equal(q.receiveRailway("abc", Buffer.from(body("failed").toString().replace('"ws"', '"other"')), now), 403);
   const sent = [];
   await q.flush(async (_, m) => sent.push(m), now);
-  assert.equal(sent.length, 4);
-  assert.match(sent[0], /диск/);
-  assert.match(sent[3], /норм/);
+  assert.equal(sent.length, 0);
   q.close();
 });
 
@@ -77,11 +75,10 @@ test("unavailable service metadata still permits volume alerts with no service l
     timestamp: new Date(now).toISOString(),
     resource: { ...resource, service: undefined, volume: { id: "disk", name: "database" } },
   };
-  assert.equal(q.receiveRailway("abc", Buffer.from(JSON.stringify(payload)), now), 202);
+  assert.equal(q.receiveRailway("abc", Buffer.from(JSON.stringify(payload)), now), 204);
   const sent = [];
   await q.flush(async (_, m) => sent.push(m), now);
-  assert.match(sent[0], /database/);
-  assert.doesNotMatch(sent[0], /\/service\//);
+  assert.equal(sent.length, 0);
   q.close();
 });
 
@@ -100,16 +97,12 @@ test("simultaneous CPU and RAM alerts include only the known metric and threshol
       ),
       now,
     );
-  assert.equal(send("CPU_USAGE", 0.85), 202);
-  assert.equal(send("MEMORY_USAGE_GB", 1.8), 202);
-  assert.equal(send("CPU_USAGE", 0.85, "resolved", 1000), 202);
+  assert.equal(send("CPU_USAGE", 0.85), 204);
+  assert.equal(send("MEMORY_USAGE_GB", 1.8), 204);
+  assert.equal(send("CPU_USAGE", 0.85, "resolved", 1000), 204);
   const sent = [];
   await q.flush(async (_, m) => sent.push(m), now);
-  assert.equal(sent.length, 3);
-  assert.match(sent[0], /CPU.*0[,.]85 vCPU/);
-  assert.match(sent[1], /память.*1[,.]8 ГБ/i);
-  assert.match(sent[2], /CPU.*норм/);
-  assert.doesNotMatch(sent.join(""), /private/);
+  assert.equal(sent.length, 0);
   q.close();
 });
 
@@ -121,10 +114,10 @@ test("disk monitors can identify a volume without a service", async () => {
     resource: { ...resource, service: undefined, volume: { id: "v", name: "db-volume" } },
     details: { measurement: "DISK_USAGE_GB", threshold: 42.5 },
   };
-  assert.equal(q.receiveRailway("abc", Buffer.from(JSON.stringify(data)), now), 202);
+  assert.equal(q.receiveRailway("abc", Buffer.from(JSON.stringify(data)), now), 204);
   let sent = [];
   await q.flush(async (_, s) => sent.push(s), now);
-  assert.match(sent[0], /диск.*42[,.]5 ГБ/i);
+  assert.equal(sent.length, 0);
   q.close();
 });
 
@@ -151,10 +144,9 @@ test("monitor events with only an environment link to its dashboard", async () =
     resource: { ...resource, service: undefined, monitor: { id: "m1", name: "SENTRY · Network egress · backend" } },
     timestamp: new Date(now).toISOString(),
   };
-  assert.equal(q.receiveRailway("abc", Buffer.from(JSON.stringify(payload)), now), 202);
+  assert.equal(q.receiveRailway("abc", Buffer.from(JSON.stringify(payload)), now), 204);
   const sent = [];
   await q.flush(async (_, text) => sent.push(text), now);
-  assert.match(sent[0], /Исходящий трафик/);
-  assert.match(sent[0], /project\/p\/observability\?environmentId=e/);
+  assert.equal(sent.length, 0);
   q.close();
 });

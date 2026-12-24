@@ -124,8 +124,10 @@ function parseAlert(resource: string, body: Buffer, now: number): Alert | undefi
     };
   }
   if (resource === "metric_alert" && payload?.action === "resolved") {
-    const id = numericId(data?.metric_alert?.id);
-    if(id) return {key:"resolved:"+id,text:"",signal:{group:"incident:"+id,kind:"critical",time:now,label:"Sentry",test:false,resolved:true}};
+    const incident = data?.metric_alert;
+    const id = numericId(incident?.id);
+    const projects = Array.isArray(incident?.projects) ? incident.projects.slice(0, 5).map(label).join(", ") : "";
+    if(id) return {key:"resolved:"+id,text:"",signal:{group:"incident:"+id,kind:"critical",time:now,label:projects || "Sentry",test:stage(projects,label(incident.environment),"").startsWith("🧪"),resolved:true}};
   }
   if (resource === "metric_alert" && payload?.action === "critical") {
     const incident = data?.metric_alert;
@@ -134,7 +136,7 @@ function parseAlert(resource: string, body: Buffer, now: number): Alert | undefi
     if (!id || !identifier) return;
     const projects = Array.isArray(incident.projects) ? incident.projects.slice(0, 5).map(label).join(", ") : "";
     return {
-      signal:{group:"incident:"+id,kind:"critical",time:now,label:projects || "Sentry",test:stage("",label(incident.environment),"").startsWith("🧪")},
+      signal:{group:"incident:"+id,kind:"critical",time:now,label:projects || "Sentry",test:stage(projects,label(incident.environment),"").startsWith("🧪")},
       key: `incident:${id}`,
       text: [
         "🚨 Sentry · CRITICAL",

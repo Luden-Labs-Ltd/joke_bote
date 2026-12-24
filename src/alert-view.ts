@@ -55,7 +55,7 @@ export function alertView(raw: string) {
   if (railway && fourth && button === "Открыть в Railway") {
     const [, icon, project, service] = railway;
     const demo = project.startsWith("ТЕСТ · Реального сбоя нет");
-    const failure = /^(Процесс завершился|Railway остановил процесс)/.test(
+    const failure = /^(Процесс завершился|Railway остановил процесс|Не удалось развернуть)/.test(
       fourth,
     );
     const level = demo

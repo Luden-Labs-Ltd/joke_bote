@@ -25,6 +25,7 @@ test("accepts only signed alerts and filters severity and unrelated events", asy
   assert.equal(queue.receive({}, body), 401);
   assert.equal(queue.receive(headers, Buffer.concat([body, Buffer.from(" ")])), 401);
   assert.equal(queue.receive(...signed(issue("warning"))), 204);
+  assert.equal(queue.receive(...signed(issue("error"))), 204);
   assert.equal(queue.receive(...signed(issue("error"), "error")), 204);
   assert.equal(queue.receive(...signed({ action: "resolved" }, "metric_alert")), 204);
   assert.equal(queue.receive(...signed({ action: "critical", data: { metric_alert: {
@@ -45,11 +46,11 @@ test("deduplicates concurrent deliveries, permits escalation and expires cooldow
   queue.receive(...signed(issue("error")), 1);
   queue.receive(...signed(issue("fatal")), 1);
   await queue.flush(send, 1);
-  assert.equal(sent.length, 2);
-  assert.equal(sent[1], "🚨 Sentry · FATAL\nCheckout production\nТип сбоя не распознан. Подробности в Sentry.\nПроект #42\nhttps://ludenlabs.sentry.io/issues/123/");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0], "🚨 Sentry · FATAL\nCheckout production\nТип сбоя не распознан. Подробности в Sentry.\nПроект #42\nhttps://ludenlabs.sentry.io/issues/123/");
   queue.receive(...signed(issue("error")), 1800000);
   await queue.flush(send, 1800000);
-  assert.equal(sent.length, 3);
+  assert.equal(sent.length, 1);
   queue.close();
 });
 
@@ -72,7 +73,7 @@ test("retries only failed active destinations after restart", async (t) => {
 
 test("explains a symptom without copying credentials, personal data or log filters", async () => {
   const queue = new SentryAlerts(":memory:", "test", new Set([-1]));
-  const payload = issue("error");
+  const payload = issue("fatal");
   payload.data.event.exception = { values: [{ type: "AxiosError", value: "Request failed with status code 503 token=private" }] };
   queue.receive(...signed(payload), 0);
   queue.receive(...signed({ action: "critical", data: {

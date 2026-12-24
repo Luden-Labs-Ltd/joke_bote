@@ -32,7 +32,7 @@ test("distinct sources, bounded memory and no attribution from invalid addresses
     ["surge"],
   );
 });
-test("trusted traffic event shows only sanitized counters and test label", async () => {
+test("trusted QA traffic event is acknowledged without group notification", async () => {
   const q = new SentryAlerts(":memory:", "abc", new Set([1]));
   const event = {
     issue_id: "12345",
@@ -54,15 +54,12 @@ test("trusted traffic event shows only sanitized counters and test label", async
       },
       b,
     ),
-    202,
+    204,
   );
   let sent = [];
   await q.flush(async (_, text) => sent.push(text));
   q.close();
-  assert.match(sent[0], /DDoS/);
-  assert.match(sent[0], /1200/);
-  assert.match(sent[0], /ТЕСТОВЫЙ/);
-  assert.doesNotMatch(sent[0], /private/);
+  assert.equal(sent.length, 0);
 });
 test("direct signed messages require registered origin, freshness and valid MAC",async()=>{
  const q=new SentryAlerts(":memory:","abc",new Set([1]));
@@ -74,12 +71,10 @@ test("direct signed messages require registered origin, freshness and valid MAC"
  const h={"x-traffic-signature":createHmac("sha256",key).update(body).digest("hex")};
  assert.equal(q.receiveTraffic(h,body,time+130000),401);
  assert.equal(q.receiveTraffic(h,Buffer.concat([body,Buffer.from(" ")])),401);
- for(let n=0;n<2;n++)assert.equal(q.receiveTraffic(h,body),202);
+ for(let n=0;n<2;n++)assert.equal(q.receiveTraffic(h,body),204);
  const delivered=[];
  await q.flush(async(_,s)=>delivered.push(s));
- assert.equal(delivered.length,1);
- assert.match(delivered[0],/ТЕСТОВЫЙ СТЕНД/);
- assert.doesNotMatch(delivered[0],/https/);
+ assert.equal(delivered.length,0);
  q.close();
  delete process.env.TRAFFIC_SIGNING_ROOT;
  delete process.env.TRAFFIC_ORIGINS;

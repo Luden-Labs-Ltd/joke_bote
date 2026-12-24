@@ -155,7 +155,7 @@ export class RailwayAlerts extends AlertQueue {
       ].join("\n");
       const env = stage(project.name, label(environment.name), service.name);
       return this.enqueue({ key: `${id}:${type}:${this.feed && type === "Deployment.crashed" ? time : since ?? time}`, text, signal: {
-        group: id, kind: metric?.key ?? type, time, resolved: recovery,
+        group: id, kind: recovery ? old?.reason ?? type : metric?.key ?? type, time, resolved: recovery,
         label: [label(project.name), label(environment.name), label(service.name)].join(" · "),
         test: env.startsWith("🧪")
       } }, now);
