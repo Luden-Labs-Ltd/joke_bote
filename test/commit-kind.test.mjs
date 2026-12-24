@@ -28,13 +28,11 @@ test("classifies ordered commit delivery as a duplicate notification fix", () =>
     summary: "Исправлено дублирование уведомлений: коммиты одного пуша теперь отправляются по порядку, до проверки merge-коммита.",
   });
   assert.deepEqual(normalizeCommitDeliveryPurpose(analysis, [{ filename: "src/github-duplicates.ts", patch: "+export function helper() {}" }]), analysis);
-  assert.deepEqual(normalizeCommitDeliveryPurpose(
-    { purpose: "fix", summary: "Добавлена функция нормализации доставки коммитов для предотвращения дублирования уведомлений." },
-    [{ filename: "src/commit-purpose.ts", patch: "+export function normalizeCommitDeliveryPurpose() {}" }],
-  ), {
-    purpose: "fix",
-    summary: "Исправлена классификация правки порядка доставки коммитов: бот отмечает её как исправление ошибки.",
-  });
+  const unrelated = { purpose: "fix", summary: "Исправлена классификация правок существующего поведения." };
+  assert.deepEqual(normalizeCommitDeliveryPurpose(unrelated, [{
+    filename: "src/commit-purpose.ts",
+    patch: "@@ -60,3 +60,4 @@\n+export function normalizeFixPurpose() {}\n export function normalizeCommitDeliveryPurpose() {}",
+  }]), unrelated);
 });
 
 test("classifies API throttling and private documentation as technical protection", () => {

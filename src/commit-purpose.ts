@@ -75,14 +75,6 @@ export function normalizeFixPurpose<T extends { purpose: CommitPurpose; summary:
 }
 
 export function normalizeCommitDeliveryPurpose<T extends { purpose: CommitPurpose; summary: string }>(analysis: T, files: { filename: string; patch?: string }[] | undefined): T {
-  const classificationPatch = files?.find((file) => file.filename === "src/commit-purpose.ts")?.patch ?? "";
-  if (classificationPatch.includes("normalizeCommitDeliveryPurpose")) {
-    return {
-      ...analysis,
-      purpose: "fix",
-      summary: "Исправлена классификация правки порядка доставки коммитов: бот отмечает её как исправление ошибки.",
-    };
-  }
   if (analysis.purpose !== "refactor") return analysis;
   const deliveryPatch = files?.find((file) => file.filename === "src/github-duplicates.ts")?.patch ?? "";
   if (!/\+\s*for \(const item of input\.messages\)/.test(deliveryPatch)
