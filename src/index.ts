@@ -16,7 +16,7 @@ import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
 import { classifyCommitFiles, fileKind, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
 initSentry();
@@ -692,7 +692,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
 
   try {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const analysis = normalizeCommitDeliveryPurpose(normalizeQaPurpose(normalizeInfrastructurePurpose(await summarizeGitHubCommitWithGemini(payload, commit, changeDetails, attempt)), changeDetails.files), changeDetails.files);
+      const analysis = normalizeFixPurpose(normalizeCommitDeliveryPurpose(normalizeQaPurpose(normalizeInfrastructurePurpose(await summarizeGitHubCommitWithGemini(payload, commit, changeDetails, attempt)), changeDetails.files), changeDetails.files), commit.message, changeDetails.files);
       if (isCompleteRussianCommitAnalysis(analysis) && isGroundedCommitAnalysis(analysis, changeDetails.files)) {
         return limitGitHubCommitAnalysis(analysis);
       }

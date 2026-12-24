@@ -63,6 +63,17 @@ export function normalizeQaPurpose<T extends { purpose: CommitPurpose; summary: 
   return { ...analysis, purpose: "maintenance", summary };
 }
 
+export function normalizeFixPurpose<T extends { purpose: CommitPurpose; summary: string }>(analysis: T, commitMessage: string, files: { filename: string; patch?: string }[] | undefined): T {
+  if (analysis.purpose !== "feature" && analysis.purpose !== "refactor") return analysis;
+  if (!/^fix(?:\([^\n)]*\))?!?:/i.test(commitMessage.trim())) return analysis;
+  if (/без\s+изменен[а-яё]*\s+поведен/i.test(analysis.summary)) return analysis;
+  if (/нов[а-яё]*\s+(?:возможност|экран|страниц|эндпоинт)/i.test(analysis.summary)) return analysis;
+  const replacesCode = files?.some((file) => fileKind(file.filename) === "code"
+    && /^-(?!--)[^\n]*\S/m.test(file.patch ?? "")
+    && /^\+(?!\+\+)[^\n]*\S/m.test(file.patch ?? ""));
+  return replacesCode ? { ...analysis, purpose: "fix" } : analysis;
+}
+
 export function normalizeCommitDeliveryPurpose<T extends { purpose: CommitPurpose; summary: string }>(analysis: T, files: { filename: string; patch?: string }[] | undefined): T {
   const classificationPatch = files?.find((file) => file.filename === "src/commit-purpose.ts")?.patch ?? "";
   if (classificationPatch.includes("normalizeCommitDeliveryPurpose")) {

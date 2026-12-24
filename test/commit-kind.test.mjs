@@ -1,7 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+
+test("keeps corrections to existing mobile behavior out of feature and refactor", () => {
+  const examples = [
+    ["fix(mobile): use a placeholder for optional share notes", "refactor", "Поле заметки теперь использует подсказку вместо начального значения.", "-  const [shareMessage, setShareMessage] = useState(noteHint);\n+  const [shareMessage, setShareMessage] = useState('');\n+  placeholder={noteHint}"],
+    ["fix(mobile): extend match portrait behind the status bar", "refactor", "Изменен фон финального экрана и добавлен градиент под статус-бар.", "-reserveStatusBar\n+<LinearGradient style={styles.matchStatusScrim} />"],
+    ["fix(mobile): inflect ready device counts", "feature", "Добавлено склонение названия готовых устройств по количеству.", "-<Text>{t('devicesReady')}</Text>\n+<Text>{guideDevicesReady(count, locale)}</Text>"],
+    ["fix(mobile): show loading state for figure backdrops", "feature", "Добавлено отображение состояния загрузки для фоновых изображений.", "-<MediaImage source={source} />\n+<FramedMediaImage source={source} />"],
+  ];
+  for (const [message, purpose, summary, patch] of examples) {
+    assert.equal(normalizeFixPurpose({ purpose, summary }, message, [{ filename: "apps/mobile/app/screen.tsx", patch }]).purpose, "fix");
+  }
+  const candidate = { purpose: "feature", summary: "Добавлена новая страница для просмотра курса." };
+  assert.deepEqual(normalizeFixPurpose(candidate, "fix: add course page", [{ filename: "apps/frontend/src/page.tsx", patch: "+<CoursePage />" }]), candidate);
+  assert.deepEqual(normalizeFixPurpose(candidate, "feat: add course page", [{ filename: "apps/frontend/src/page.tsx", patch: "-old\n+new" }]), candidate);
+  const internalRefactor = { purpose: "refactor", summary: "Вынесена функция форматирования меток без изменения поведения." };
+  assert.deepEqual(normalizeFixPurpose(internalRefactor, "fix: extract formatter", [{ filename: "src/labels.ts", patch: "-const oldLabel = format(value)\n+const label = format(value)" }]), internalRefactor);
+});
 
 test("classifies ordered commit delivery as a duplicate notification fix", () => {
   const analysis = { purpose: "refactor", summary: "Добавлена функция deliverGitHubCommitMessages для упорядоченной доставки уведомлений о коммитах в порядке их следования в пуше." };
