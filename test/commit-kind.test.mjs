@@ -20,6 +20,16 @@ test("keeps corrections to existing mobile behavior out of feature and refactor"
   assert.deepEqual(normalizeFixPurpose(internalRefactor, "fix: extract formatter", [{ filename: "src/labels.ts", patch: "-const oldLabel = format(value)\n+const label = format(value)" }]), internalRefactor);
 });
 
+test("classifies malformed catalog response handling as a fix", () => {
+  const files = [{
+    filename: "apps/frontend/src/entities/lesson/api/catalog.ts",
+    patch: "-return api.get<Course[]>(path)\n+return parseCourses(await api.get<unknown>(path))\n+if (seen.has(id)) throw new InvalidStudentCourseCatalogError()",
+  }];
+  const analysis = { purpose: "feature", summary: "Добавлена валидация элементов каталога курсов с отклонением некорректного JSON, дубликатов и пустых меток." };
+  assert.equal(normalizeFixPurpose(analysis, "[BGU-147] Validate catalog recovery after access denial", files).purpose, "fix");
+  assert.equal(normalizeFixPurpose({ purpose: "feature", summary: "Добавлена страница каталога курсов." }, "feat: catalog", files).purpose, "feature");
+});
+
 test("classifies ordered commit delivery as a duplicate notification fix", () => {
   const analysis = { purpose: "refactor", summary: "Добавлена функция deliverGitHubCommitMessages для упорядоченной доставки уведомлений о коммитах в порядке их следования в пуше." };
   const files = [{ filename: "src/github-duplicates.ts", patch: "+    for (const item of input.messages) {\n+        await input.send(chatId, item.text);\n+        input.markDelivered(item.sha, chatId, item.mergeTreeSha);" }];

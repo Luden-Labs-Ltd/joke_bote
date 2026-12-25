@@ -65,13 +65,20 @@ export function normalizeQaPurpose<T extends { purpose: CommitPurpose; summary: 
 
 export function normalizeFixPurpose<T extends { purpose: CommitPurpose; summary: string }>(analysis: T, commitMessage: string, files: { filename: string; patch?: string }[] | undefined): T {
   if (analysis.purpose !== "feature" && analysis.purpose !== "refactor") return analysis;
+  const existingCodeChanged = files?.some((file) => fileKind(file.filename) === "code"
+    && /^-(?!--)[^\n]*\S/m.test(file.patch ?? "")
+    && /^\+(?!\+\+)[^\n]*\S/m.test(file.patch ?? ""));
+  const malformedResponseGuard = /валидац[^.!?]{0,100}(?:каталог|ответ|некорректн|дубликат|JSON)/i.test(analysis.summary)
+    && files?.some((file) => fileKind(file.filename) === "code"
+      && /(?:parse|validat|invalid|error)/i.test(file.patch ?? "")
+      && /(?:throw|retry|refetch)/i.test(file.patch ?? ""));
+  if (analysis.purpose === "feature" && existingCodeChanged && malformedResponseGuard) {
+    return { ...analysis, purpose: "fix" };
+  }
   if (!/^fix(?:\([^\n)]*\))?!?:/i.test(commitMessage.trim())) return analysis;
   if (/без\s+изменен[а-яё]*\s+поведен/i.test(analysis.summary)) return analysis;
   if (/нов[а-яё]*\s+(?:возможност|экран|страниц|эндпоинт)/i.test(analysis.summary)) return analysis;
-  const replacesCode = files?.some((file) => fileKind(file.filename) === "code"
-    && /^-(?!--)[^\n]*\S/m.test(file.patch ?? "")
-    && /^\+(?!\+\+)[^\n]*\S/m.test(file.patch ?? ""));
-  return replacesCode ? { ...analysis, purpose: "fix" } : analysis;
+  return existingCodeChanged ? { ...analysis, purpose: "fix" } : analysis;
 }
 
 export function normalizeCommitDeliveryPurpose<T extends { purpose: CommitPurpose; summary: string }>(analysis: T, files: { filename: string; patch?: string }[] | undefined): T {
