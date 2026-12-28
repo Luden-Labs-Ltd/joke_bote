@@ -16,7 +16,7 @@ import { CommitStore } from "./commit-store.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
 import { classifyCommitFiles, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, shouldNotifyCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
 initSentry();
@@ -638,6 +638,14 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     if (!apiFilesComplete) details.files = files;
     const analysis = await summarizeGitHubCommit(payload, commit, details, kind);
     commitStore.setAnalysis(payload.repository.full_name, commit.id, analysis.summary, analysis.purpose);
+    if (!shouldNotifyCommitPurpose(analysis.purpose)) {
+      console.log("GitHub commit notification skipped: no verified code change", {
+        repository: payload.repository.full_name,
+        commitId: commit.id,
+        purpose: analysis.purpose,
+      });
+      return null;
+    }
     return { sha: commit.id, text: formatGitHubCommitMessage(payload, commit, analysis), mergeTreeSha: details.commit?.tree?.sha, parentShas: details.parents?.map((parent) => parent.sha) };
   }));
   const failures = await deliverGitHubCommitMessages({

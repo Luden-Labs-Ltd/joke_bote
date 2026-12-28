@@ -1,7 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, shouldNotifyCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
+
+test("notifies only verified code changes while keeping support and unknown analyses in history", () => {
+  for (const purpose of ["feature", "fix", "refactor", "performance", "maintenance"]) {
+    assert.equal(shouldNotifyCommitPurpose(purpose), true, purpose);
+  }
+  for (const purpose of ["tests", "docs", "tests_docs", "unknown"]) {
+    assert.equal(shouldNotifyCommitPurpose(purpose), false, purpose);
+  }
+});
 
 test("keeps corrections to existing mobile behavior out of feature and refactor", () => {
   const examples = [

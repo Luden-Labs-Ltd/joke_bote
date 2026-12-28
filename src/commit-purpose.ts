@@ -18,6 +18,11 @@ export function commitPurposeLabel(purpose: CommitPurpose): string {
   return labels[purpose];
 }
 
+export function shouldNotifyCommitPurpose(purpose: CommitPurpose): boolean {
+  return purpose === "feature" || purpose === "fix" || purpose === "refactor"
+    || purpose === "performance" || purpose === "maintenance";
+}
+
 export function supportOnlyPurpose(files: { filename: string }[] | undefined, kind: CommitKind): CommitPurpose | undefined {
   if (kind !== "tests_docs" || !files?.length) return undefined;
   const tests = files.filter((file) => fileKind(file.filename) === "tests");
