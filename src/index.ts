@@ -454,7 +454,8 @@ if (feed) {
     }
     const message = await bot.telegram.sendMessage(chat, view.text, {...view.options, disable_notification:silent});
     console.log("Incident delivered", {messageId:message.message_id, destinationMatched:message.chat.id===chat});
-    return message.message_id;
+    const plain = view.text.replace(/<\/?(?:b|code)>/g, "").replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+    return { id: message.message_id, verified: message.chat.id === chat && message.text === plain };
   }).catch(()=>console.error("Incident queue unavailable"));
   setInterval(flushFeed, 10000);
   void flushFeed();
@@ -495,6 +496,14 @@ process.once("SIGTERM", () => bot.stop("SIGTERM"));
 function startWebhookServer(): void {
   createServer(async (request, response) => {
     if (!allowRequest(request, response)) return;
+    if (request.method === "GET" && request.url === "/health/traffic-summary") {
+      try {
+        const health = feed?.summaryHealth(-5208703827);
+        response.writeHead(health ? 200 : 503, { "Content-Type": "application/json", "Cache-Control": "no-store" })
+          .end(JSON.stringify(health ?? {}));
+      } catch { response.writeHead(503).end(); }
+      return;
+    }
     if (request.method === "POST" && (request.url === "/webhooks/sentry" || request.url === "/webhooks/traffic" || request.url === "/webhooks/railway")) {
       const alerts = request.url === "/webhooks/railway" ? railwayAlerts : sentryAlerts;
       if (!alerts) {

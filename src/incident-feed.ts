@@ -32,7 +32,7 @@ type Delivery = (
   view: ReturnType<typeof alertView>,
   edit: number | null,
   silent: boolean,
-) => Promise<number>;
+) => Promise<number | { id: number; verified: boolean }>;
 const wait = (kind: string) =>
   kind === "NETWORK_TX_GB" ? 15 * minute : ["CPU_USAGE", "MEMORY_USAGE_GB"].includes(kind) ? 5 * minute : 0;
 // Only signals with an explicit matching recovery may be held.
@@ -167,6 +167,97 @@ export class IncidentFeed {
       );
   }
 
+  private summaryText(chat: number, current: number) {
+    const previous = current - day;
+    const marker = this.db.prepare("SELECT label FROM quiet WHERE chat=? AND bucket=? AND kind='start'")
+      .get(chat, previous) as { label: string } | undefined;
+    if (!marker) return;
+    const rows = this.db.prepare("SELECT kind,label,count FROM quiet WHERE chat=? AND bucket=? AND kind IN ('auth','source','surge','distributed') ORDER BY family,kind")
+      .all(chat, previous) as { kind: string; label: string; count: number }[];
+    const count = (...kinds: string[]) => rows.reduce((n,r) => n + (kinds.includes(r.kind) ? r.count : 0), 0);
+    const services = new Map<string, number>();
+    for (const r of rows) services.set(r.label, (services.get(r.label) ?? 0) + r.count);
+    return [
+      "📊 Мониторинг трафика · PROD",
+      stamp(Number(marker.label)) + " – " + stamp(current) + " МСК",
+      ...(rows.length ? [
+        "Срабатываний за период",
+        "Отказы доступа 401/403 · " + count("auth"),
+        "Активность одного IP · " + count("source"),
+        "Всплески запросов · " + count("surge", "distributed") + ", из них с многих IP · " + count("distributed"),
+        "",
+        "Сервисы с наибольшим числом сигналов",
+        ...[...services].sort((a,b) => b[1]-a[1]).slice(0,3).map(([name,n]) => name + " (" + n + ")"),
+      ] : ["Сигналов о превышении порогов не поступало.",
+        "Сервисы сообщают только об отклонениях. Доступность всех датчиков не подтверждена."]),
+    ].join("\n");
+  }
+
+  private summaryCards(chat: number, bucket: number) {
+    return this.db.prepare(`SELECT * FROM cards WHERE chat=? AND kind='traffic-summary'
+      AND opened>=? AND opened<?`).all(chat, bucket, bucket + day) as Card[];
+  }
+
+  private auditState(chat: number, bucket: number) {
+    return (this.db.prepare("SELECT label FROM quiet WHERE chat=? AND bucket=? AND kind='audit'")
+      .get(chat, bucket) as { label: string } | undefined)?.label;
+  }
+
+  // No project names, Telegram IDs or activity counts leave the service.
+  summaryHealth(chat: number, now = Date.now()) {
+    const bucket = period(now);
+    if (!this.chats.has(chat)) return { bucket, state: "missing" };
+    const state = this.auditState(chat, bucket);
+    if (state === "failed") {
+      const sent = this.db.prepare(`SELECT 1 FROM cards WHERE chat=? AND kind='summary-warning' AND label='verified'
+        AND opened>=? AND opened<? AND message>0`).get(chat, bucket, bucket + day);
+      if (sent) return { bucket, state: "reported" };
+    }
+    return { bucket, state: state ?? "pending" };
+  }
+
+  private lastAudit?: number;
+  private audit(now: number, afterDelivery: boolean) {
+    const bucket = period(now);
+    if (now < bucket + 5 * minute || this.lastAudit === bucket) return;
+    this.db.transaction(() => {
+      for (const chat of this.chats) {
+        if (this.auditState(chat, bucket)) continue;
+        const expected = this.summaryText(chat, bucket);
+        const rows = this.summaryCards(chat, bucket);
+        const row = rows[0];
+        if (!afterDelivery) {
+          if (expected && !row) {
+            this.db.prepare(`INSERT INTO cards(chat,family,kind,raw,label,opened,updated,due,priority)
+              VALUES (?,'traffic-summary','traffic-summary',?,'PROD',?,?,?,3)`).run(chat,expected,now,now,now);
+          } else if (expected && rows.length === 1 && row.message === null && row.raw === expected) {
+            this.db.prepare("UPDATE cards SET due=?,priority=3 WHERE id=?").run(now, row.id);
+          }
+          continue;
+        }
+        // The first install has no preceding window. The independent check still
+        // treats a missing window on a scheduled day as a failure.
+        const initial = !expected && !row && !this.db.prepare(
+          "SELECT 1 FROM cards WHERE chat=? AND kind='traffic-summary' LIMIT 1").get(chat);
+        const reason = !expected ? "Нет счётчиков за предыдущий период."
+          : rows.length > 1 ? "В журнале несколько сводок за один период."
+          : !row?.message ? "Telegram не подтвердил доставку. Бот повторит отправку."
+          : row.label !== "verified" ? "Не совпал текст или получатель в ответе Telegram."
+          : row.raw !== expected ? "Содержимое сводки расходится со счётчиками."
+          : "";
+        const state = initial ? "initial" : reason ? "failed" : "ok";
+        if (state === "failed") {
+          const text = "⚠️ SENTRY · Проверьте сводку трафика\n" + stamp(bucket) + " МСК\n" + reason;
+          this.db.prepare(`INSERT INTO cards(chat,family,kind,raw,label,opened,updated,due,priority)
+            VALUES (?,'summary-warning','summary-warning',?,'PROD',?,?,?,3)`).run(chat,text,now,now,now);
+        }
+        this.db.prepare("INSERT INTO quiet VALUES (?,?,'','audit',?,0,0)").run(chat,bucket,state);
+        console.info("Traffic summary audit", state);
+      }
+    })();
+    if (afterDelivery) this.lastAudit = bucket;
+  }
+
   private lastBucket?: number;
   private summarize(now: number) {
     const bucket = period(now);
@@ -177,33 +268,12 @@ export class IncidentFeed {
         // A persistent marker means a quiet day is distinguishable from first startup.
         this.db.prepare("INSERT OR IGNORE INTO quiet VALUES (?,?,'','start',?,0,0)")
           .run(chat, current, String(now));
-        const previous = current - day;
-        const marker = this.db.prepare("SELECT label FROM quiet WHERE chat=? AND bucket=? AND kind='start'")
-          .get(chat, previous) as { label: string } | undefined;
-        if (!marker) continue;
-        const rows = this.db.prepare("SELECT kind,label,count FROM quiet WHERE chat=? AND bucket=? AND kind!='start'")
-          .all(chat, previous) as { kind: string; label: string; count: number }[];
-        const count = (...kinds: string[]) => rows.reduce((n,r) => n + (kinds.includes(r.kind) ? r.count : 0), 0);
-        const services = new Map<string, number>();
-        for (const r of rows) services.set(r.label, (services.get(r.label) ?? 0) + r.count);
-        const text = [
-          "📊 Мониторинг трафика · PROD",
-          stamp(Number(marker.label)) + " – " + stamp(current) + " МСК",
-          ...(rows.length ? [
-            "Срабатываний за период",
-            "Отказы доступа 401/403 · " + count("auth"),
-            "Активность одного IP · " + count("source"),
-            "Всплески запросов · " + count("surge", "distributed") + ", из них с многих IP · " + count("distributed"),
-            "",
-            "Сервисы с наибольшим числом сигналов",
-            ...[...services].sort((a,b) => b[1]-a[1]).slice(0,3).map(([name,n]) => name + " (" + n + ")"),
-          ] : ["Сигналов о превышении порогов не поступало.",
-            "Сервисы сообщают только об отклонениях. Доступность всех датчиков не подтверждена."]),
-        ].join("\n");
+        const text = this.summaryText(chat, current);
+        if (!text || this.summaryCards(chat, current).length) continue;
         this.db.prepare(`INSERT INTO cards(chat,family,kind,raw,label,opened,updated,due,priority)
           VALUES (?,'traffic-summary','traffic-summary',?,'PROD',?,?,?,0)`).run(chat,text,now,now,now);
       }
-      this.db.prepare("DELETE FROM quiet WHERE bucket<?").run(current);
+      this.db.prepare("DELETE FROM quiet WHERE bucket<?").run(current - day);
       this.db
         .prepare(
           "DELETE FROM cards WHERE due IS NULL AND updated<? AND (closed IS NOT NULL OR kind NOT IN ('CPU_USAGE','MEMORY_USAGE_GB','NETWORK_TX_GB'))",
@@ -218,11 +288,12 @@ export class IncidentFeed {
     this.busy = true;
     try {
       this.summarize(now);
+      this.audit(now, false);
       const rows = this.db
         .prepare("SELECT * FROM cards WHERE due<=? ORDER BY priority DESC,due,id LIMIT 10")
         .all(now) as Card[];
       for (const row of rows) {
-        if (!allowed(row.kind) && row.kind !== "traffic-summary") {
+        if (!allowed(row.kind) && row.kind !== "traffic-summary" && row.kind !== "summary-warning") {
           if (row.message === null) this.db.prepare("DELETE FROM cards WHERE id=?").run(row.id);
           else this.db.prepare("UPDATE cards SET due=NULL WHERE id=?").run(row.id);
           continue;
@@ -261,17 +332,20 @@ export class IncidentFeed {
         }
         try {
           this.sending.add(row.id);
-          const message = await send(
+          const receipt = await send(
             row.chat,
             view,
             row.message,
             row.kind === "traffic-summary" || row.closed !== null,
           );
+          const message = typeof receipt === "number" ? receipt : receipt.id;
+          const label = row.kind === "traffic-summary" || row.kind === "summary-warning"
+            ? (typeof receipt === "object" && receipt.verified ? "verified" : "unverified") : row.label;
           this.db
             .prepare(
-              `UPDATE cards SET message=?,attempts=0,due=CASE WHEN revision=? THEN NULL ELSE due END WHERE id=?`,
+              `UPDATE cards SET message=?,label=?,attempts=0,due=CASE WHEN revision=? THEN NULL ELSE due END WHERE id=?`,
             )
-            .run(message, row.revision, row.id);
+            .run(message, label, row.revision, row.id);
         } catch {
           this.db
             .prepare("UPDATE cards SET attempts=attempts+1,due=? WHERE id=? AND revision=?")
@@ -281,6 +355,7 @@ export class IncidentFeed {
           this.sending.delete(row.id);
         }
       }
+      this.audit(now, true);
     } finally {
       this.busy = false;
     }

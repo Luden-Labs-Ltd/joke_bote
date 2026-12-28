@@ -309,3 +309,64 @@ test("duplicate webhooks stay quiet, distinct repeated crashes and OOM alert imm
   await a.flush(2001);
   assert.match(a.calls[1].text, /КРИТИЧНО/);
 });
+
+test("09:05 verifies persisted receipts after restart and skips duplicate delivery",async t=>{
+  const dir = mkdtempSync(join(tmpdir(), "check-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const file = join(dir,"feed.db");
+  const a=setup(t,file), due=start+10*hour;
+  await a.flush(0);
+  a.traffic("auth",minute);
+  await a.flush(minute);
+  await a.feed.flush(async()=>({id:100,verified:true}),due);
+  const b=setup(t,file);
+  assert.equal(b.feed.summaryHealth(-1,due).state,"pending");
+  await b.feed.flush(b.send,due+5*minute);
+  assert.equal(b.feed.summaryHealth(-1,due+5*minute).state,"ok");
+  assert.equal(b.feed.summaryHealth(-2,due+5*minute).state,"missing");
+  const c=setup(t,file);
+  await c.feed.flush(c.send,due+6*minute);
+  assert.equal(c.calls.length+b.calls.length,0);
+  assert.equal(c.feed.summaryHealth(-1,due+6*minute).state,"ok");
+});
+test("09:05 retries an unconfirmed summary and verifies the receipt",async t=>{
+  const a=setup(t),due=start+10*hour;
+  await a.flush(0);
+  for(const delta of [0,30000,90000,210000])
+    await a.feed.flush(async()=>{throw Error("offline")},due+delta);
+  let count=0;
+  await a.feed.flush(async()=>{count++;return {id:14,verified:true}},due+5*minute);
+  assert.equal(count,1);
+  assert.equal(a.feed.summaryHealth(-1,due+5*minute).state,"ok");
+});
+test("bad receipt sends one warning without resending the acknowledged summary",async t=>{
+  const a=setup(t),due=start+10*hour;
+  await a.flush(0);
+  await a.feed.flush(async()=>({id:71,verified:false}),due);
+  await a.feed.flush(a.send,due+5*minute);
+  assert.equal(a.feed.summaryHealth(-1,due+5*minute).state,"failed");
+  await a.feed.flush(async(...args)=>({id:await a.send(...args),verified:true}),due+6*minute);
+  await a.feed.flush(a.send,due+7*minute);
+  assert.equal(a.calls.length,1);
+  assert.match(a.calls[0].text,/Не совпал/);
+  assert.equal(a.feed.summaryHealth(-1,due+7*minute).state,"reported");
+});
+
+test("audit detects counter drift and duplicate summaries, repairs missing queue entry",async t=>{
+  for(const fault of ["counter","duplicate","missing"]){
+    const a=setup(t),due=start+10*hour;
+    await a.flush(0);
+    a.traffic("source",minute);
+    await a.flush(minute);
+    await a.feed.flush(async()=>({id:75,verified:true}),due);
+    const db=a.feed.db;
+    if(fault==="counter") db.prepare("UPDATE quiet SET count=count+1 WHERE kind='source'").run();
+    if(fault==="duplicate") db.prepare(`INSERT INTO cards(chat,kind,opened,message)
+      SELECT chat,kind,opened,76 FROM cards WHERE kind='traffic-summary'`).run();
+    if(fault==="missing") db.prepare("DELETE FROM cards WHERE kind='traffic-summary'").run();
+    let retries=0;
+    await a.feed.flush(async()=>{retries++;return {id:77,verified:true}},due+5*minute);
+    assert.equal(retries,fault==="missing"?1:0);
+    assert.equal(a.feed.summaryHealth(-1,due+5*minute).state,fault==="missing"?"ok":"failed");
+  }
+});
