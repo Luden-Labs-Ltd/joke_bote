@@ -72,7 +72,7 @@ function setup(t, file = ":memory:") {
       "event_alert",
     );
   }
-  return { calls, send, rw, traffic, hook, feed, flush: (d) => feed.flush(send, start + d) };
+  return { calls, send, rw, traffic, hook, feed, rail, flush: (d) => feed.flush(send, start + d) };
 }
 test("Railway resource warnings stay out of the group across restart", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "feed-"));
@@ -105,19 +105,54 @@ test("Test environments produce no digest or incident messages", async (t) => {
   await a.flush(2 * hour);
   assert.equal(a.calls.length, 0);
 });
-test("Traffic suspicions and authentication bursts do not pose as critical errors", async (t) => {
+test("PROD traffic alerts promptly, edits repeats, escalates and reopens after recovery", async (t) => {
   const a = setup(t);
-  a.traffic("auth", 0);
+  assert.equal(a.traffic("auth", 0), 202);
   await a.flush(0);
-  a.traffic("normal", 2 * minute);
-  await a.flush(2 * minute);
-  a.traffic("auth", 4 * hour);
-  a.traffic("distributed", 4 * hour + 1);
-  await a.flush(4 * hour + 2);
-  assert.equal(a.calls.length, 0);
-  a.traffic("normal", 4 * hour + 3);
-  await a.flush(4 * hour + 3);
-  assert.equal(a.calls.length, 0);
+  assert.equal(a.calls[0].silent, false);
+  assert.match(a.calls[0].text, /Серия отказов/);
+  a.traffic("auth", minute);
+  await a.flush(minute);
+  assert.equal(a.calls[1].edit, 71);
+  a.traffic("distributed", minute+1);
+  await a.flush(minute+2);
+  assert.equal(a.calls[2].edit, null);
+  a.traffic("normal", 3 * minute);
+  await a.flush(3 * minute);
+  assert.deepEqual(a.calls.slice(3).map(c=>c.edit).sort(), [71,73]);
+  for (const c of a.calls.slice(3)) {
+    assert.equal(c.silent, true);
+    assert.match(c.text, /🟢/);
+    assert.doesNotMatch(c.text, /👉/);
+  }
+  a.traffic("auth", 5 * minute);
+  await a.flush(5 * minute);
+  assert.equal(a.calls[5].edit, null);
+});
+test("09:00 Moscow summary survives restart, deduplicates and reports quiet days", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "summary-"));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const file = join(dir, "feed.db");
+  const a = setup(t, file);
+  await a.flush(0);
+  a.traffic("surge", minute);
+  a.traffic("surge", minute);
+  a.traffic("auth", minute, "qa");
+  await a.flush(minute);
+  assert.equal(a.calls.length, 1);
+  const b = setup(t, file);
+  await b.flush(10 * hour-1);
+  assert.equal(b.calls.length, 0);
+  await b.flush(10 * hour);
+  assert.equal(b.calls[0].silent, true);
+  assert.match(b.calls[0].text, /Всплески запросов · 1/);
+  assert.match(b.calls[0].text, /Ship · production · api/);
+  assert.doesNotMatch(b.calls[0].text, /qa/);
+  const c = setup(t, file);
+  await c.flush(10*hour+1);
+  assert.equal(c.calls.length, 0);
+  await c.flush(34*hour);
+  assert.match(c.calls[0].text, /не поступало/);
 });
 test("Persistent crash alerts after grace, recovery during send edits the same card", async (t) => {
   const a = setup(t);
@@ -184,18 +219,19 @@ test("Sustained egress remains a metric warning, not a critical error", async (t
   await a.flush(15 * minute);
   assert.equal(a.calls.length, 0);
 });
-test("Only a PROD OOM reaches the group", async (t) => {
+test("PROD OOM and distributed traffic take priority over test and resource warnings", async (t) => {
   const a = setup(t);
   a.rw("Monitor.triggered", 0, "MEMORY_USAGE_GB");
   a.rw("Deployment.oom_killed", 1);
   a.traffic("source", 2, "dev");
   a.traffic("distributed", 3);
   await a.flush(4);
-  assert.equal(a.calls.length, 1);
-  for (const c of a.calls) assert.match(c.text, /КРИТИЧНО/);
+  assert.equal(a.calls.length, 2);
+  assert.match(a.calls[0].text, /КРИТИЧНО/);
+  assert.match(a.calls[1].text, /DDoS/);
   await a.flush(5 * minute);
   await a.flush(hour);
-  assert.equal(a.calls.length, 1);
+  assert.equal(a.calls.length, 2);
 });
 test("Signed QA events and delivery probes are suppressed, unauthorized input rejected", async (t) => {
   const a = setup(t),
@@ -226,6 +262,24 @@ test("Signed QA events and delivery probes are suppressed, unauthorized input re
   }
   await a.flush(hour);
   assert.equal(a.calls.length, 0);
+  a.rw("Deployment.deployed", hour);
+  q.trafficUrl = origin => a.rail.trafficUrl(origin);
+  assert.equal(a.rail.trafficUrl("s/unknown"), undefined);
+  process.env.TRAFFIC_ORIGINS = JSON.stringify({ "s/production": ["Shop", "API", "production"] });
+  const origin = "s/production";
+  const prodKey = createHmac("sha256","fixture").update("traffic-v1/"+origin).digest("hex");
+  const body = Buffer.from(JSON.stringify({
+    origin, time:start+hour, message:"LLTraffic1 source 302 3 4 300 123456abcdef",
+  }));
+  const headers = {"x-traffic-signature":createHmac("sha256",prodKey).update(body).digest("hex")};
+  for (let i = 0; i < 2; i++) assert.equal(q.receiveTraffic(headers, body, start+hour), 202);
+  await a.flush(hour+1);
+  assert.equal(a.calls.length, 1);
+  assert.match(a.calls[0].text, /Shop · PROD/);
+  assert.match(a.calls[0].text, /С одного IP · <b>300/);
+  assert.doesNotMatch(a.calls[0].text, /123456abcdef|Срабатываний/);
+  assert.equal(a.calls[0].options.reply_markup.inline_keyboard[0][0].url,
+    "https://railway.com/project/p/observability?environmentId=production");
 });
 
 test("a brief isolated crash or metric disappears, a second crash alerts immediately", async (t) => {

@@ -155,6 +155,8 @@ export class SentryAlerts extends AlertQueue {
     super(file, chats);
   }
 
+  trafficUrl?: (origin: string) => string | undefined;
+
   receiveTraffic(headers: IncomingHttpHeaders, body: Buffer, now = Date.now()): number {
     const signature = headers["x-traffic-signature"];
     const master = process.env.TRAFFIC_SIGNING_ROOT;
@@ -172,6 +174,12 @@ export class SentryAlerts extends AlertQueue {
       const [traffic_project, traffic_service, traffic_environment] = registry[origin];
       const alert = trafficAlert({ message, tags: { traffic_project, traffic_service, traffic_environment } }, "", time);
       if (!alert) return 400;
+      try {
+        const url = this.trafficUrl?.(origin);
+        if (url) alert.text += "\n" + url;
+      } catch {
+        console.warn("Traffic link unavailable");
+      }
       if (this.feed) alert.key+=":"+signature;
       return this.enqueue(alert, now);
     } catch {

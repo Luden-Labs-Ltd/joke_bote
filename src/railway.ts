@@ -62,6 +62,18 @@ export class RailwayAlerts extends AlertQueue {
     );
   }
 
+  // Resolve only registered service/environment IDs seen in trusted Railway events.
+  trafficUrl(origin: string): string | undefined {
+    const pair = /^([\w-]+)\/([\w-]+)$/.exec(origin);
+    if (!pair) return;
+    const [, service, environment] = pair;
+    const row = this.db.prepare(`SELECT json_extract(id,'$[0]') AS project FROM railway_state
+      WHERE json_valid(id) AND json_extract(id,'$[1]')=? AND json_extract(id,'$[2]')=?
+      ORDER BY time DESC LIMIT 1`).get(environment, service) as {project: string} | undefined;
+    if (row && /^[\w-]+$/.test(row.project))
+      return `https://railway.com/project/${row.project}/observability?environmentId=${environment}`;
+  }
+
   receiveRailway(header: string | string[] | undefined, body: Buffer, now = Date.now()): number {
     if (
       !this.key ||

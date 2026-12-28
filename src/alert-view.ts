@@ -104,33 +104,23 @@ export function alertView(raw: string) {
     } else if (match) {
       const [, total, ips, denied] = match;
       const hits = source?.match(/ · (\d+) /)?.[1];
-      if (title.includes("401/403")) {
-        if(hits) parts[1]=bold("🟠 СЕРИЯ ОТКАЗОВ");
-        parts.push(
-          hits
-            ? `За минуту сервер отклонил ${requests(hits)} с одного IP-адреса.`
-            : `За минуту сервер отклонил ${requests(denied)} из ${bold(total)}.`,
-        );
-        parts.push(
-          hits ? "Возможное сканирование API или повторная авторизация (401/403)." :
-            "Сервер запросил авторизацию или запретил доступ (401/403).",
-        );
-      } else if (hits) {
-        parts.push(`За минуту с одного IP-адреса пришло ${requests(hits)}.`);
-        if (total !== hits)
-          parts.push(`Всего за это время сервер получил ${requests(total)}.`);
-      } else {
-        parts.push(
-          level === critical ? "Возможная DDoS-атака" : "Резкий рост трафика",
-        );
-        const from =
-          ips === "0"
-            ? ""
-            : ips === "≥4096"
-              ? " как минимум с 4096 IP-адресов"
-              : ` с ${bold(ips)} ${plural(ips, "IP-адреса", "IP-адресов", "IP-адресов")}`;
-        parts.push(`За минуту сервер получил ${requests(total)}${from}.`);
-      }
+      const auth = title.includes("401/403");
+      const distributed = title.startsWith("🚨");
+      const single = title.includes("одного источника");
+      parts[1] = bold(auth ? "🟠 Серия отказов в доступе"
+        : distributed ? "🔴 Всплеск с многих IP · возможна DDoS-атака"
+        : single ? "🟠 Высокая активность одного IP"
+        : "🟠 Всплеск запросов");
+      parts.push("За 60 с или меньше · " + requests(total) +
+        (ips === "0" ? "" : " · " + bold(ips) + " IP"));
+      if (auth && hits) parts.push("С одного IP · " + bold(hits) + " отказов");
+      if (single && hits) parts.push("С одного IP · " + requests(hits));
+      parts.push("Отказы 401/403 · " + bold(denied));
+      if (auth) parts.push("Возможен перебор учётных данных или сбой авторизации.");
+      parts.push("", auth
+        ? "👉 В Railway проверьте пути и IP с 401/403, затем успешные входы."
+        : single ? "👉 В Railway проверьте частые запросы с одного IP и ответы 429."
+        : "👉 В Railway проверьте самые частые пути, задержки и ошибки 5xx.");
     } else parts.push(escapeHtml(title));
     parts.push(serviceInfo(service, fourth));
   } else if (

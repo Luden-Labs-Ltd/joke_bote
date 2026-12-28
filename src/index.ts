@@ -438,6 +438,7 @@ const railwayAlerts = startAlerts("Railway", process.env.RAILWAY_ALERT_SECRET, (
   if (!workspace) throw new Error("Missing workspace");
   return new RailwayAlerts(`${persistentStateDirectory}/railway-alerts.sqlite`, key, workspace, chats);
 });
+if (sentryAlerts && railwayAlerts) sentryAlerts.trafficUrl = origin => railwayAlerts.trafficUrl(origin);
 if (feed) {
   console.info("Incident grouping enabled v1", {sentry:!!sentryAlerts?.feed,railway:!!railwayAlerts?.feed});
   const flushFeed = () => feed?.flush(async (chat, view, edit, silent) => {

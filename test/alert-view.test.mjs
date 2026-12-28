@@ -84,23 +84,23 @@ test("each traffic alert explains the trigger without opaque source IDs", () => 
         extra,
     ).text;
   const ddos = show("🚨 Возможная DDoS-атака · распределённый всплеск");
-  assert.match(ddos, /КРИТИЧНО/);
-  assert.match(
-    ddos,
-    /сервер получил <b>900<\/b> запросов с <b>81<\/b> IP-адреса/,
-  );
+  assert.match(ddos, /возможна DDoS-атака/);
+  assert.match(ddos, /60 с или меньше · <b>900<\/b> запросов · <b>81<\/b> IP/);
+  assert.match(ddos, /Отказы 401\/403 · <b>102/);
+  assert.match(ddos, /Railway.*5xx/);
+  assert.doesNotMatch(show("📈 Всплеск входящих запросов"), /DDoS/);
   const denied = show(
     "⚠️ Много отказов в доступе (401/403)",
     "\nИсточник #abcdef123456 · 30 отказов",
   );
-  assert.match(denied, /отклонил <b>30<\/b> запросов с одного IP/);
+  assert.match(denied, /С одного IP · <b>30<\/b> отказов/);
   assert.doesNotMatch(denied, /abcdef|источников/);
   assert.match(
     show(
       "⚠️ Высокая активность одного источника",
       "\nИсточник #abcdef123456 · 300 запросов",
     ),
-    /одного IP-адреса пришло <b>300/,
+    /С одного IP · <b>300/,
   );
   assert.match(show("✅ Нагрузка вернулась в норму"), /Две минуты/);
 });

@@ -39,8 +39,13 @@ const wait = (kind: string) =>
 const grace = (kind: string) => kind === "Deployment.crashed" || kind === "critical" ? minute : 0;
 const critical = (kind: string) =>
   ["Deployment.crashed", "Deployment.oom_killed", "Deployment.failed", "fatal", "critical"].includes(kind);
-export const deliverCriticalSignal = (signal: Signal) =>
-  !signal.test && critical(signal.kind);
+const traffic = (kind: string) => ["auth", "source", "surge", "distributed"].includes(kind);
+const allowed = (kind: string) => critical(kind) || traffic(kind);
+const day = 24 * hour;
+// Daily reporting window starts at 09:00 Moscow (06:00 UTC).
+const period = (now: number) => Math.floor((now - 6 * hour) / day) * day + 6 * hour;
+export const shouldDeliverSignal = (signal: Signal) =>
+  !signal.test && (allowed(signal.kind) || (signal.kind === "normal" && signal.resolved === true));
 const stamp = (ms: number) =>
   new Date(ms).toLocaleString("ru-RU", {
     timeZone: "Europe/Moscow",
@@ -87,13 +92,13 @@ export class IncidentFeed {
 
   private route(chat: number, raw: string, s: Signal, now: number) {
     const { group, kind, label, time } = s;
-    if (!deliverCriticalSignal(s)) return;
+    if (!shouldDeliverSignal(s)) return;
     if (s.resolved) {
       const rows = this.db
         .prepare("SELECT * FROM cards WHERE chat=? AND family=? AND closed IS NULL AND updated<=?")
         .all(chat, group, time) as Card[];
       for (const row of rows) {
-        if (!critical(row.kind)) continue;
+        if (!allowed(row.kind)) continue;
         if (
           grace(row.kind) && row.repeats === 1 && row.due !== null && row.due > row.opened && time - row.opened < grace(row.kind) &&
           row.message === null && !row.attempts && !this.sending.has(row.id)
@@ -120,12 +125,18 @@ export class IncidentFeed {
     const last = this.db
       .prepare("SELECT * FROM cards WHERE chat=? AND family=? AND kind=? ORDER BY id DESC LIMIT 1")
       .get(chat, group, kind) as Card | undefined;
-    const repeat = kind === "auth" ? 6 * hour : 30 * minute;
+    const repeat = 30 * minute;
     if (last && time < (last.closed ?? last.updated)) return;
+    if (traffic(kind)) {
+      // Count accepted signals, never sum overlapping request windows.
+      this.db.prepare(`INSERT INTO quiet(chat,bucket,family,kind,label,count,resolved)
+        VALUES (?,?,?,?,?,1,0) ON CONFLICT(chat,bucket,family,kind)
+        DO UPDATE SET count=count+1`).run(chat, period(now), group, kind, label);
+    }
     if (
       last &&
       time >= last.updated &&
-      (kind === "auth" || last.closed === null) &&
+      last.closed === null &&
       (time - last.opened < repeat || (wait(kind) && last.closed === null))
     ) {
       if (wait(kind)) return;
@@ -152,17 +163,47 @@ export class IncidentFeed {
         time,
         time,
         Math.max(now, time + wait(kind), recentRecovery ? now : time + grace(kind)),
-        critical(kind) ? 2 : 1,
+        critical(kind) || kind === "distributed" ? 2 : 1,
       );
   }
 
   private lastBucket?: number;
   private summarize(now: number) {
-    const bucket = Math.floor(now / hour) * hour;
+    const bucket = period(now);
     if (this.lastBucket === bucket) return;
     this.db.transaction(() => {
-      this.db.prepare("DELETE FROM quiet WHERE bucket<?").run(bucket);
-      this.db.prepare("DELETE FROM cards WHERE kind='digest' AND message IS NULL").run();
+      const current = bucket;
+      for (const chat of this.chats) {
+        // A persistent marker means a quiet day is distinguishable from first startup.
+        this.db.prepare("INSERT OR IGNORE INTO quiet VALUES (?,?,'','start',?,0,0)")
+          .run(chat, current, String(now));
+        const previous = current - day;
+        const marker = this.db.prepare("SELECT label FROM quiet WHERE chat=? AND bucket=? AND kind='start'")
+          .get(chat, previous) as { label: string } | undefined;
+        if (!marker) continue;
+        const rows = this.db.prepare("SELECT kind,label,count FROM quiet WHERE chat=? AND bucket=? AND kind!='start'")
+          .all(chat, previous) as { kind: string; label: string; count: number }[];
+        const count = (...kinds: string[]) => rows.reduce((n,r) => n + (kinds.includes(r.kind) ? r.count : 0), 0);
+        const services = new Map<string, number>();
+        for (const r of rows) services.set(r.label, (services.get(r.label) ?? 0) + r.count);
+        const text = [
+          "📊 Мониторинг трафика · PROD",
+          stamp(Number(marker.label)) + " – " + stamp(current) + " МСК",
+          ...(rows.length ? [
+            "Срабатываний за период",
+            "Отказы доступа 401/403 · " + count("auth"),
+            "Активность одного IP · " + count("source"),
+            "Всплески запросов · " + count("surge", "distributed") + ", из них с многих IP · " + count("distributed"),
+            "",
+            "Сервисы с наибольшим числом сигналов",
+            ...[...services].sort((a,b) => b[1]-a[1]).slice(0,3).map(([name,n]) => name + " (" + n + ")"),
+          ] : ["Сигналов о превышении порогов не поступало.",
+            "Сервисы сообщают только об отклонениях. Доступность всех датчиков не подтверждена."]),
+        ].join("\n");
+        this.db.prepare(`INSERT INTO cards(chat,family,kind,raw,label,opened,updated,due,priority)
+          VALUES (?,'traffic-summary','traffic-summary',?,'PROD',?,?,?,0)`).run(chat,text,now,now,now);
+      }
+      this.db.prepare("DELETE FROM quiet WHERE bucket<?").run(current);
       this.db
         .prepare(
           "DELETE FROM cards WHERE due IS NULL AND updated<? AND (closed IS NOT NULL OR kind NOT IN ('CPU_USAGE','MEMORY_USAGE_GB','NETWORK_TX_GB'))",
@@ -181,7 +222,7 @@ export class IncidentFeed {
         .prepare("SELECT * FROM cards WHERE due<=? ORDER BY priority DESC,due,id LIMIT 10")
         .all(now) as Card[];
       for (const row of rows) {
-        if (!critical(row.kind)) {
+        if (!allowed(row.kind) && row.kind !== "traffic-summary") {
           if (row.message === null) this.db.prepare("DELETE FROM cards WHERE id=?").run(row.id);
           else this.db.prepare("UPDATE cards SET due=NULL WHERE id=?").run(row.id);
           continue;
@@ -193,22 +234,22 @@ export class IncidentFeed {
           continue;
         }
         const view = alertView(row.raw);
-        if (row.kind === "auth" && row.raw.includes("Источник #")) {
-          view.text += "\nПроверьте повторные обращения к защищённым разделам в HTTP-логах.";
-        }
         if (row.repeats > 1) view.text += "\nСрабатываний с " + stamp(row.opened) + " МСК: " + row.repeats;
         if (wait(row.kind) && row.closed === null) {
           view.text += "\nЗа " + wait(row.kind) / minute + " мин Railway не сообщил о нормализации.";
         }
         if (row.closed !== null) {
           const seconds = Math.max(0, Math.floor((row.closed - row.updated) / 1000));
-          const result = ["auth", "distributed", "source", "surge"].includes(row.kind)
+          const result = traffic(row.kind)
             ? "ПОТОК ЗАПРОСОВ В НОРМЕ"
             : wait(row.kind)
               ? "ПОКАЗАТЕЛЬ В НОРМЕ"
               : row.kind === "Deployment.failed"
                 ? "ВЫКЛАДКА УСПЕШНА"
                 : "ВОССТАНОВЛЕНО";
+          if (traffic(row.kind)) {
+            view.text = view.text.replace(/\n👉 [^\n]+/, "").replace(/\nВозможен [^\n]+/, "");
+          }
           view.text =
             view.text.replace(/<b>(🔴|🟠|🟡)[^<]*<\/b>/, "<b>🟢 " + result + "</b>") +
             "\n" +
@@ -224,7 +265,7 @@ export class IncidentFeed {
             row.chat,
             view,
             row.message,
-            row.kind === "digest" || row.closed !== null,
+            row.kind === "traffic-summary" || row.closed !== null,
           );
           this.db
             .prepare(
