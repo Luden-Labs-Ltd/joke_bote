@@ -21,9 +21,12 @@ export function billingMonth(issue: Pick<Issue, "name" | "created_at">) {
 export class PlaneInvoices {
   constructor(private key: string, private request = fetch) {}
 
-  private api(path: string) {
+  private api(path: string, method = "GET", data?: object) {
     if (!this.key) throw new Error("Missing Plane key");
-    return this.request(base + path, { headers: { "X-API-Key": this.key }, redirect: "manual", signal: AbortSignal.timeout(15000) });
+    return this.request(base + path, {
+      method, headers: { "X-API-Key": this.key, ...(data ? {"Content-Type":"application/json"} : {}) },
+      body: data ? JSON.stringify(data) : undefined, redirect: "manual", signal: AbortSignal.timeout(15000),
+    });
   }
 
   private async list<T>(path: string): Promise<T[]> {
@@ -63,6 +66,45 @@ export class PlaneInvoices {
     return files;
   }
 
+  private async monthlyIssue(month: string) {
+    const name = "Invoice " + month.slice(5) + "." + month.slice(0,4);
+    const issues = (await this.list<Issue>("work-items/")).filter(i => billingMonth(i) === month);
+    const exact = issues.filter(i => i.name.trim().toLowerCase() === name.toLowerCase());
+    if (exact.length === 1) return exact[0].id;
+    if (exact.length > 1) throw Error("Ambiguous month");
+    const created = await this.api("work-items/", "POST", {name});
+    if (!created.ok) throw Error("Cannot create invoice month");
+    return (await created.json()).id as string;
+  }
+
+  async upload(month: string, name: string, bytes: Buffer, bind: (id: string) => void) {
+    const issue = await this.monthlyIssue(month);
+    if (!uuid.test(issue)) throw Error("Invalid invoice issue");
+    const path = "work-items/" + issue + "/attachments/";
+    const init = await this.api(path, "POST", {name, type:"application/pdf", size:bytes.length});
+    if (!init.ok) throw Error("Attachment initialization failed");
+    const {upload_data, asset_id} = await init.json();
+    const target = new URL(upload_data.url, origin);
+    if (!uuid.test(asset_id) || target.origin !== origin || !/^\/uploads(?:\/|$)/.test(target.pathname)) {
+      throw Error("Unexpected upload target");
+    }
+    const form = new FormData();
+    for (const [field,value] of Object.entries(upload_data.fields)) {
+      if (typeof value !== "string") throw Error("Invalid upload field");
+      form.append(field,value);
+    }
+    form.append("file",new Blob([new Uint8Array(bytes)],{type:"application/pdf"}),name);
+    const stored = await this.request(target,{method:"POST",body:form,redirect:"error",signal:AbortSignal.timeout(30000)});
+    if (!stored.ok) throw Error("Storage rejected upload");
+    // Save attribution before the attachment becomes visible, even if the PATCH response is lost.
+    bind(asset_id);
+    const confirmed = await this.api(path + asset_id + "/", "PATCH", {is_uploaded:true});
+    if (!confirmed.ok) throw Error("Confirmation failed");
+    const assets = await this.list<Asset>(path);
+    if (!assets.some(a => a.id === asset_id && a.is_uploaded && !a.is_archived && !a.is_deleted)) throw Error("Unconfirmed attachment");
+    return asset_id as string;
+  }
+
   async pdf(file: Attachment) {
     const path = "work-items/" + file.issueId + "/attachments/" + file.id + "/";
     let result = await this.api(path);
@@ -71,18 +113,23 @@ export class PlaneInvoices {
       if (target.origin !== origin || !target.pathname.startsWith("/uploads/")) throw new Error("Unexpected storage");
       result = await this.request(target, { redirect: "error", signal: AbortSignal.timeout(20000) });
     }
-    if (!result.ok || !result.body) throw new Error("Download failed");
-    const chunks: Buffer[] = [];
-    let bytes = 0;
-    for await (const chunk of result.body) {
-      bytes += chunk.length;
-      if (bytes > 16 * 1024 * 1024) throw new Error("Large file");
-      chunks.push(Buffer.from(chunk));
-    }
-    const pdf = Buffer.concat(chunks);
-    if (pdf.subarray(0, 5).toString() !== "%PDF-") throw new Error("Invalid PDF");
-    return pdf;
+    return readPdf(result);
   }
+}
+
+export const maxPdf = 16 * 1024 * 1024;
+export async function readPdf(result: Response) {
+  if (!result.ok || !result.body) throw new Error("Download failed");
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of result.body) {
+    bytes += chunk.length;
+    if (bytes > maxPdf) throw new Error("Large file");
+    chunks.push(Buffer.from(chunk));
+  }
+  const pdf = Buffer.concat(chunks);
+  if (pdf.subarray(0, 5).toString() !== "%PDF-") throw new Error("Invalid PDF");
+  return pdf;
 }
 
 export function pdfName(month: string, person: string, service: string, index: number) {

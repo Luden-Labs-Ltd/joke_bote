@@ -81,7 +81,7 @@ test("private monthly reminders skip completed and paused users, survive concurr
   assert.doesNotMatch(calls[0][1],/Claude/);
   assert.equal(calls[1][1], `Привет! 👋 Напоминаю, что нужно загрузить инвойсы за январь по рабочим подпискам.
 
-Пожалуйста, закинь их сегодня в Plane в формате PDF. В названии файла укажи своё имя и название сервиса.
+Пришли PDF прямо сюда с подписью 01.2026 и подтверди загрузку кнопкой. Можно также загрузить инвойсы в Plane в формате PDF.
 
 Спасибо!`);
   for (const [,text] of calls.slice(0,2)) {

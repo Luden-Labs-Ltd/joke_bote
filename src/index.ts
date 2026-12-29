@@ -1,3 +1,4 @@
+import { invoiceHelp, registerInvoiceUploads } from "./invoice-telegram.js";
 import { IncidentFeed } from "./incident-feed.js";
 import { alertView } from "./alert-view.js";
 import dotenv from "dotenv";
@@ -82,6 +83,7 @@ const helpText = [
   "/startsummary [project] — enable a daily group summary (group admins only)",
   "/summarynow — send today's summary now (group admins only)",
   "/stopsummary — disable daily group summaries (group admins only)",
+  "/invoice — " + invoiceHelp,
   "/help — show this help message",
 ].join("\n");
 
@@ -112,6 +114,8 @@ console.log("Manager bot config loaded", {
   hasGitHubApiToken: Boolean(githubApiToken),
   schedule: "Monday through Thursday, 10:30 Europe/Moscow",
 });
+
+registerInvoiceUploads(bot, invoices);
 
 bot.start(async (ctx) => {
   if (ctx.chat.type === "private") invoices.recordChat(String(ctx.chat.id), "start");

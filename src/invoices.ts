@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
-import { archive, board, pdfName, type Attachment, type PlaneInvoices } from "./invoice-plane.js";
-import { currentMonth, monthDays, monthLabel } from "./month.js";
+import { archive, board, maxPdf, pdfName, type Attachment, type PlaneInvoices } from "./invoice-plane.js";
+import { currentMonth, monthDays, monthLabel, selectedMonth } from "./month.js";
 
 type Person = { login: string; name: string; subscriptions: string[]; active: boolean; chat: string };
 type ChatState = { startedAt: string | null; available: number };
@@ -55,9 +55,11 @@ export class Invoices {
   private db: Database.Database;
   private running = false;
   private downloading = false;
-  constructor(path: string, private plane: Pick<PlaneInvoices, "files" | "members" | "pdf">, private send: Send) {
+  private queue = Promise.resolve();
+  constructor(path: string, private plane: Pick<PlaneInvoices, "files" | "members" | "pdf" | "upload">, private send: Send) {
     this.db = new Database(path);
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS telegram_files(id TEXT PRIMARY KEY, login TEXT, month TEXT, digest TEXT, service TEXT);
       CREATE TABLE IF NOT EXISTS reminder_batches(month TEXT PRIMARY KEY, revision TEXT NOT NULL, result TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS private_chats(chat TEXT PRIMARY KEY, startedAt TEXT, available INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS roster(login TEXT PRIMARY KEY COLLATE NOCASE, data TEXT NOT NULL);
@@ -96,6 +98,33 @@ export class Invoices {
     return { enabled: !!row.enabled, summaryChat: row.summaryChat };
   }
 
+  uploader(chat: string) {
+    return chat ? this.people().find(p => p.active && p.chat === chat) : undefined;
+  }
+
+  upload(chat: string, login: string, month: string, service: string, original: string, bytes: Buffer) {
+    // One writer per bot process prevents duplicate month cards and simultaneous retries.
+    const task = this.queue.then(async () => {
+      const person = this.uploader(chat);
+      if (!person || person.login !== login || selectedMonth(month) !== month ||
+          !(person.subscriptions.length ? person.subscriptions.includes(service) : service === "") ||
+          bytes.length > maxPdf || bytes.subarray(0,5).toString() !== "%PDF-" ||
+          !bytes.subarray(-2048).includes("%%EOF")) throw Error("Invalid invoice");
+      const digest = createHash("sha256").update(bytes).digest("hex");
+      const previous = this.db.prepare("SELECT id FROM telegram_files WHERE login=? AND month=? AND digest=?")
+        .all(login,month,digest) as {id:string}[];
+      if (previous.length && (await this.plane.files(month)).some(file => previous.some(row => row.id === file.id))) return false;
+      const clean = (s:string) => s.replace(/[^\p{L}\p{N}_-]+/gu,"_").slice(0,28);
+      const name = [month,clean(person.name),clean(service || original.replace(/\.pdf$/i,"")),digest.slice(0,10)].join("_")+".pdf";
+      await this.plane.upload(month,name,bytes,id => {
+        this.db.prepare("INSERT INTO telegram_files VALUES(?,?,?,?,?)").run(id,login,month,digest,service);
+      });
+      return true;
+    });
+    this.queue = task.then(()=>{},()=>{});
+    return task;
+  }
+
   async view(month: string): Promise<InvoiceView> {
     let source: Attachment[] = [];
     let error = "";
@@ -103,12 +132,15 @@ export class Invoices {
     catch { error = "Не удалось получить данные Plane. Проверьте INVOICE_PLANE_API_KEY и доступ к проекту. Напоминания приостановлены."; }
     const people = this.people();
     const assigned = this.db.prepare("SELECT subscription FROM assignments WHERE id=?");
+    const origin = this.db.prepare("SELECT login, service FROM telegram_files WHERE id=?");
     const files = source.map(file => {
+      const uploaded = origin.get(file.id) as {login:string; service:string} | undefined;
+      if (uploaded) file = {...file,login:uploaded.login};
       const manual = assigned.get(file.id) as {subscription: string} | undefined;
       const services = people.find(p => p.login === file.login)?.subscriptions ?? [];
       const matches = services.filter(s => normalize(file.name.replace(/\.pdf$/i, "")).includes(normalize(s)));
       const override = manual && (manual.subscription === "-" || services.includes(manual.subscription));
-      return { ...file, manual: !!override, subscription: override ? manual.subscription : matches.length === 1 ? matches[0] : "" };
+      return { ...file, manual: !!override, subscription: override ? manual.subscription : uploaded ? uploaded.service : matches.length === 1 ? matches[0] : "" };
     });
     const status = this.db.prepare("SELECT status FROM deliveries WHERE month=? AND login=?");
     const chats = this.db.prepare("SELECT startedAt, available FROM private_chats WHERE chat=?");
@@ -259,7 +291,7 @@ export class Invoices {
     const services = p.subscriptions.length ? "\nНе хватает инвойсов по подпискам: " + p.missing.join(", ") + "." : "";
     return `Привет! 👋 Напоминаю, что нужно загрузить инвойсы за ${label} по рабочим подпискам.${services}
 
-Пожалуйста, закинь их сегодня в Plane в формате PDF. В названии файла укажи своё имя и название сервиса.
+Пришли PDF прямо сюда с подписью ${month.slice(5)}.${month.slice(0,4)} и подтверди загрузку кнопкой. Можно также загрузить инвойсы в Plane в формате PDF.
 
 Спасибо!`;
   }
