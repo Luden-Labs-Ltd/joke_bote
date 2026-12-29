@@ -216,3 +216,54 @@ test("bot evidence follows the chat across months and restarts, reminders follow
   assert.equal((await row()).bot,null);
   assert.equal((await row()).sent,"Отправлено");
 });
+
+test("bulk reminders recheck uploads, preserve prior successes and consume the form once",async t=>{
+  const dir=mkdtempSync(join(tmpdir(),"bulk-invoices-"));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const calls=[];
+  let offline=false, complete=false, fail=false;
+  const open=()=>new Invoices(join(dir,"db.sqlite"),{...source,files:async period=>{
+    if(offline) throw Error();
+    const files=[file("1","Claude.pdf")];
+    if(complete && period===month) files.push(file("2","x.pdf","kirsvano"));
+    return files;
+  }},async(chat,text)=>{
+    calls.push([chat,text]);
+    if(fail && chat==="123") throw Error();
+  });
+  const inv=open();
+  await save(inv,{});
+  await save(inv,{login:"kirsvano",subscriptions:"",chat:"124"});
+  await save(inv,{login:"filverem",subscriptions:"",chat:"125"});
+  await save(inv,{login:"byreham",chat:"126",active:""});
+  await inv.update(form({action:"remind",login:"CharricK"}),month);
+  const {invoiceView}=await import("../dist/invoice-view.js");
+  const bulk=async()=>{
+    const html=invoiceView(await inv.view(month),"",s=>s);
+    const body=form({action:"remind-all",revision:html.match(/name="revision" value="([^"]+)"/)[1]});
+    for(const [,key] of html.matchAll(/name="target" value="([^"]+)"/g)) body.append("target",key);
+    return body;
+  };
+  const initial=await bulk();
+  assert.equal(initial.getAll("target").length,3);
+  offline=true;
+  await assert.rejects(inv.update(initial,month));
+  assert.equal(calls.length,1);
+  offline=false;
+  complete=true;
+  const first=inv.update(initial,month);
+  await assert.rejects(inv.update(initial,month));
+  await first;
+  assert.deepEqual(calls.map(c=>c[0]),["123","123","125"]);
+  assert.match(calls[1][1],/за январь.*\n.*Codex/);
+  assert.doesNotMatch(calls[1][1],/Claude/);
+  assert.match((await inv.view(month)).batch.result,/Отправлено 2 из 2.*пропущено 1/);
+  await assert.rejects(open().update(initial,month));
+  fail=true;
+  await inv.update(await bulk(),month);
+  const view=await inv.view(month);
+  assert.match(view.batch.result,/Отправлено 1 из 2.*Не отправлено: Max/);
+  assert.equal(view.people.find(p=>p.login==="CharricK").sent,"Отправлено");
+  assert.equal((await inv.view("2026-02")).batch.result,"");
+  assert.equal(calls.length,5);
+});

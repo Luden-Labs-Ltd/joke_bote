@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { archive, board, pdfName, type Attachment, type PlaneInvoices } from "./invoice-plane.js";
 import { currentMonth, monthDays, monthLabel } from "./month.js";
@@ -6,7 +7,17 @@ type Person = { login: string; name: string; subscriptions: string[]; active: bo
 type ChatState = { startedAt: string | null; available: number };
 type Row = Person & { bot: ChatState | null; missing: string[]; sent: string };
 type FileRow = Attachment & { subscription: string; manual?: boolean };
+type Batch = { revision: string; result: string };
+export function reminderTargets(people: Row[]) {
+  return people.filter(p => p.active && p.chat && p.missing.length && p.sent !== "Отправляется");
+}
+
+export function targetKey(month: string, p: Row) {
+  return createHash("sha256").update(JSON.stringify([month, p.login, p.chat, p.sent])).digest("hex");
+}
+
 export type InvoiceView = {
+  batch: Batch;
   month: string; people: Row[]; files: FileRow[]; error: string; enabled: boolean; summaryChat: string;
 };
 type Send = (chat: string, text: string) => Promise<unknown>;
@@ -47,6 +58,7 @@ export class Invoices {
   constructor(path: string, private plane: Pick<PlaneInvoices, "files" | "members" | "pdf">, private send: Send) {
     this.db = new Database(path);
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS reminder_batches(month TEXT PRIMARY KEY, revision TEXT NOT NULL, result TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS private_chats(chat TEXT PRIMARY KEY, startedAt TEXT, available INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS roster(login TEXT PRIMARY KEY COLLATE NOCASE, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, enabled INTEGER, summaryChat TEXT);
@@ -108,7 +120,8 @@ export class Invoices {
       const bot = chats.get(p.chat) as ChatState | undefined;
       return { ...p, bot: bot ?? null, missing: error ? [] : missing, sent: delivery?.status ?? "" };
     });
-    return { ...this.settings(), month, files, people: rows, error };
+    const batch = this.db.prepare("SELECT revision, result FROM reminder_batches WHERE month=?").get(month) as Batch | undefined;
+    return { ...this.settings(), month, files, people: rows, error, batch: batch ?? {revision: month, result: ""} };
   }
 
   async update(form: URLSearchParams, month: string) {
@@ -151,6 +164,8 @@ export class Invoices {
         else this.db.prepare("DELETE FROM assignments WHERE id=?").run(id);
         return;
       }
+      case "remind-all":
+        return this.remindAll(month, field("revision"), new Set(form.getAll("target")));
       case "remind": {
         const view = await this.view(month);
         const person = view.people.find(p => p.login === login);
@@ -180,10 +195,49 @@ export class Invoices {
     } finally { this.downloading = false; }
   }
 
+  private async remindAll(month: string, revision: string, confirmed: Set<string>) {
+    if (this.running) throw new Error("Идёт рассылка. Обновите страницу через минуту.");
+    this.running = true;
+    try {
+      const view = await this.view(month);
+      if (view.error) throw new Error(view.error);
+      if (view.batch.revision !== revision || !confirmed.size) throw new Error("Обновите список получателей.");
+      const targets = reminderTargets(view.people).filter(p => confirmed.has(targetKey(month, p)));
+      const next = randomUUID();
+      // Consume the displayed revision once, even across a restart or a second tab.
+      const claim = this.db.transaction(() => {
+        this.db.prepare("INSERT OR IGNORE INTO reminder_batches VALUES(?,?,?)").run(month, month, "");
+        return this.db.prepare("UPDATE reminder_batches SET revision=?,result=? WHERE month=? AND revision=?")
+          .run(next, "Рассылка начата, итог пока не записан.", month, revision).changes;
+      });
+      if (!claim()) throw new Error("Рассылка уже запущена. Обновите страницу.");
+      const failed: string[] = [];
+      for (const p of targets) {
+        const ok = p.sent === "Отправлено"
+          ? await this.sendPrivate(p.chat, this.message(month, p))
+          : await this.remind(month, p, true);
+        if (!ok) failed.push(p.name);
+      }
+      const time = new Date().toLocaleString("ru-RU", {timeZone:"Europe/Minsk", dateStyle:"short", timeStyle:"short"});
+      const result = [time + " (Минск) ·", `Отправлено ${targets.length - failed.length} из ${targets.length}.`];
+      if (confirmed.size > targets.length) result.push(`После проверки пропущено ${confirmed.size - targets.length}.`);
+      if (failed.length) result.push("Не отправлено: " + failed.join(", ") + ".");
+      this.db.prepare("UPDATE reminder_batches SET result=? WHERE month=? AND revision=?")
+        .run(result.join(" "), month, next);
+    } finally { this.running = false; }
+  }
+
   private async deliver(month: string, login: string, chat: string, message: string, manual = false) {
     const claim = this.db.prepare(`INSERT INTO deliveries VALUES(?,?,'Отправляется')
       ON CONFLICT(month,login) DO UPDATE SET status='Отправляется' WHERE ?=1 AND status='Ошибка отправки'`);
     if (!claim.run(month, login, Number(manual)).changes) return false;
+    const ok = await this.sendPrivate(chat, message);
+    this.db.prepare("UPDATE deliveries SET status=? WHERE month=? AND login=?")
+      .run(ok ? "Отправлено" : "Ошибка отправки", month, login);
+    return ok;
+  }
+
+  private async sendPrivate(chat: string, message: string) {
     let ok = false;
     let forbidden = false;
     try {
@@ -192,21 +246,22 @@ export class Invoices {
     } catch (error) {
       forbidden = (error as {response?: {error_code?: number}} | null)?.response?.error_code === 403;
     }
-    this.db.prepare("UPDATE deliveries SET status=? WHERE month=? AND login=?")
-      .run(ok ? "Отправлено" : "Ошибка отправки", month, login);
     if (ok || forbidden) this.recordChat(chat, ok ? "sent" : "forbidden");
     return ok;
   }
 
   private remind(month: string, p: Row, manual = false) {
+    return this.deliver(month, p.login, p.chat, this.message(month, p), manual);
+  }
+
+  private message(month: string, p: Row) {
     const label = monthLabel(month).split(" ")[0];
     const services = p.subscriptions.length ? "\nНе хватает инвойсов по подпискам: " + p.missing.join(", ") + "." : "";
-    const message = `Привет! 👋 Напоминаю, что нужно загрузить инвойсы за ${label} по рабочим подпискам.${services}
+    return `Привет! 👋 Напоминаю, что нужно загрузить инвойсы за ${label} по рабочим подпискам.${services}
 
 Пожалуйста, закинь их сегодня в Plane в формате PDF. В названии файла укажи своё имя и название сервиса.
 
 Спасибо!`;
-    return this.deliver(month, p.login, p.chat, message, manual);
   }
 
   async retryOnStart(chat: string, month = currentMonth()) {

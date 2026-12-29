@@ -78,7 +78,7 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
       if (url.pathname === "/admin/invoices" && config.invoices) {
         if (form.get("month") !== postMonth) throw new Error("Проверьте месяц.");
         await config.invoices.update(form, postMonth);
-        redirect(response, `/admin/invoices?month=${postMonth}`);
+        redirect(response, `/admin/invoices?month=${postMonth}${form.get("action") === "remind-all" ? "#recipients" : ""}`);
         return true;
       }
       if (url.pathname.startsWith("/admin/projects/")) {

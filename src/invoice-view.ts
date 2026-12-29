@@ -1,5 +1,5 @@
 import { monthLabel } from "./month.js";
-import type { InvoiceView } from "./invoices.js";
+import { reminderTargets, targetKey, type InvoiceView } from "./invoices.js";
 
 type Person = InvoiceView["people"][number];
 
@@ -26,6 +26,9 @@ export function invoiceView(data: InvoiceView, csrf: string, escapeHtml: (s: str
     </form>`;
   }
 
+  const targets = reminderTargets(data.people);
+  const unlinked = data.people.filter(p => p.active && p.missing.length && !p.chat);
+  const names = (rows: Person[]) => rows.map(p => escapeHtml(p.name || p.login)).join(", ");
   const people = data.people.map((person) => {
     const botClass = !person.bot ? "muted" : person.bot.available ? "confirmed" : "failed";
     const started = person.bot?.startedAt;
@@ -95,9 +98,22 @@ export function invoiceView(data: InvoiceView, csrf: string, escapeHtml: (s: str
         ${files ? `<p class="muted invoice-hint">Файлы без привязки входят в ZIP. Исключённые файлы доступны по отдельности.</p><ul class="invoice-list">${files}</ul>` : `<p class="muted">${data.error ? "Список файлов недоступен." : "Файлов за этот месяц пока нет."}</p>`}
       </section>
       <section>
-        <h2>Участники сбора</h2>
+        <h2 id="recipients">Участники сбора</h2>
         <p><strong>Бот доступен у ${data.people.filter(p => p.bot?.available).length} из ${data.people.length}</strong>
           · Напоминаний за ${escapeHtml(monthLabel(data.month))} отправлено ${data.people.filter(p => p.sent === "Отправлено").length}</p>
+        ${data.batch.result ? `<p role="status"><strong>Последняя ручная рассылка</strong> · ${escapeHtml(data.batch.result)}</p>` : ""}
+        ${targets.length && !data.error ? `<details class="invoice-bulk">
+          <summary>Напомнить всем, кто не загрузил инвойсы (${targets.length})</summary>
+          <p>Получатели за ${escapeHtml(monthLabel(data.month))} · ${names(targets)}</p>
+          <p class="muted">Бот ещё раз проверит Plane. Если инвойсов не хватает, сообщение придёт даже тем, кому уже напоминали.</p>
+          <form method="post" action="/admin/invoices">
+            ${formFields("remind-all")}
+            <input type="hidden" name="revision" value="${escapeHtml(data.batch.revision)}">
+            ${targets.map(p => `<input type="hidden" name="target" value="${targetKey(data.month, p)}">`).join("")}
+            <button type="submit" data-loading-label="Отправляем…">Отправить напоминания (${targets.length})</button>
+          </form>
+        </details>` : !data.error ? '<p class="muted">Нет доступных получателей для напоминания.</p>' : ""}
+        ${unlinked.length ? `<p class="muted">Без ID чата рассылку не получат: ${names(unlinked)}</p>` : ""}
         <p class="muted">Статус бота учитывает последний запуск в личке или результат отправки. Дата показывает первую записанную команду /start. Отправку подтверждает Telegram, прочтение не отслеживается.</p>
         <p class="muted">Если список подписок пуст, бот попросит загрузить все инвойсы только при отсутствии PDF. Изменения списка действуют для всех месяцев.</p>
         ${people ? `<ul class="invoice-list">${people}</ul>` : '<p class="muted">Добавьте первого участника сбора.</p>'}
@@ -139,6 +155,9 @@ const invoiceCss = `
 .invoices .invoice-list { list-style: none; padding: 0; margin: 0; }
 .invoices .invoice-row { border-top: 1px solid #e0e6ef; padding: 14px 0; }
 .invoices .invoice-row p { margin: 4px 0; }
+.invoices .invoice-bulk { margin: 16px 0; }
+.invoices .invoice-bulk summary { color: #305cb8; }
+.invoices .invoice-bulk button { max-width: 100%; }
 .invoices .invoice-status { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 24px; margin: 12px 0; }
 .invoices .invoice-status dt { font-size: .85rem; }
 .invoices .invoice-status dd { margin: 3px 0 0; font-weight: 600; }
@@ -195,7 +214,7 @@ const invoiceCss = `
   .invoices .confirmed { color: #7bd8a6; }
   .invoices .failed { color: #ff9a9a; }
   .invoices .invoice-row { border-color: #334155; }
-  .invoices .invoice-actions .quiet { color: #92b5ff; }
+  .invoices .invoice-bulk summary, .invoices .invoice-actions .quiet { color: #92b5ff; }
   .invoices button:not(.quiet):focus-visible { outline-color: #92b5ff; }
 }
 `;
