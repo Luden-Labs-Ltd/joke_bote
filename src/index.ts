@@ -113,7 +113,12 @@ console.log("Manager bot config loaded", {
   schedule: "Monday through Thursday, 10:30 Europe/Moscow",
 });
 
-bot.start((ctx) => ctx.reply(helpText));
+bot.start(async (ctx) => {
+  await ctx.reply(helpText);
+  if (ctx.chat.type === "private") {
+    await invoices.retryOnStart(String(ctx.chat.id)).catch(() => console.error("Invoice retry check failed"));
+  }
+});
 bot.help((ctx) => ctx.reply(helpText));
 
 bot.command("chatid", async (ctx) => {

@@ -152,3 +152,30 @@ test("admin protects invoice views, downloads and POST, escapes filenames",async
   assert.equal(download.headers.get("content-type"),"application/zip");
   assert.equal(download.headers.get("cache-control"),"no-store");
 });
+
+test("private start retries only a failed current reminder after checking Plane again", async () => {
+  const calls = [];
+  let complete = false;
+  const invoices = new Invoices(":memory:", {
+    ...source, files: async () => complete ? [file("a","Claude.pdf"), file("b","Codex.pdf")] : [],
+  }, async chat => {
+    calls.push(chat);
+    if (calls.length === 1) throw Error("403");
+  });
+  await save(invoices, {});
+  await enable(invoices);
+  await invoices.tick(new Date("2026-01-29T09:00Z"));
+  const start = () => invoices.retryOnStart("123", month);
+  await invoices.retryOnStart("777", month);
+  await invoices.retryOnStart("123", "2026-02");
+  complete = true;
+  await start();
+  complete = false;
+  await invoices.update(form({action:"settings", enabled:"0"}), month);
+  await start();
+  await enable(invoices);
+  assert.deepEqual(calls, ["123","999"]);
+  await Promise.all([start(), start()]);
+  await start();
+  assert.deepEqual(calls, ["123","999","123"]);
+});

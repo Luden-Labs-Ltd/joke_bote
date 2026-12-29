@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { archive, board, pdfName, type Attachment, type PlaneInvoices } from "./invoice-plane.js";
-import { monthDays, monthLabel } from "./month.js";
+import { currentMonth, monthDays, monthLabel } from "./month.js";
 
 type Person = { login: string; name: string; subscriptions: string[]; active: boolean; chat: string };
 type Row = Person & { missing: string[]; sent: string };
@@ -187,6 +187,18 @@ export class Invoices {
 
 Спасибо!`;
     return this.deliver(month, p.login, p.chat, message, manual);
+  }
+
+  async retryOnStart(chat: string, month = currentMonth()) {
+    if (!chat || !this.settings().enabled) return;
+    const person = this.people().find(p => p.active && p.chat === chat);
+    if (!person || !this.db.prepare("SELECT 1 FROM deliveries WHERE month=? AND login=? AND status='Ошибка отправки'")
+      .get(month, person.login)) return;
+    const view = await this.view(month);
+    const row = view.people.find(p => p.login === person.login && p.chat === chat);
+    if (!view.error && view.enabled && row?.active && row.missing.length && row.sent === "Ошибка отправки") {
+      await this.remind(month, row, true);
+    }
   }
 
   async tick(now = new Date()) {
