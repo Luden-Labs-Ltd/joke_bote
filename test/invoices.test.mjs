@@ -179,3 +179,40 @@ test("private start retries only a failed current reminder after checking Plane 
   await start();
   assert.deepEqual(calls, ["123","999","123"]);
 });
+
+test("bot evidence follows the chat across months and restarts, reminders follow the selected month", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "invoice-chat-"));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  let forbidden = false;
+  const open = () => new Invoices(join(dir,"state.sqlite"), source, async () => {
+    if (forbidden) throw {response:{error_code:403}};
+  });
+  const invoices = open();
+  await save(invoices, {});
+  const row = async (period = month) => (await invoices.view(period)).people.find(p=>p.login==="CharricK");
+  const remind = period => invoices.update(form({action:"remind",login:"CharricK"}), period);
+  assert.equal((await row()).bot, null);
+  await remind(month);
+  assert.deepEqual((await row()).bot, {available:1,startedAt:null});
+  const feb = "2026-02";
+  assert.equal((await row(feb)).sent, "");
+  forbidden = true;
+  await assert.rejects(remind(feb));
+  invoices.recordChat("123", "verified");
+  assert.equal((await row()).bot.available, 0);
+  invoices.recordChat("123", "start");
+  const first = (await row()).bot.startedAt;
+  assert.ok(first);
+  invoices.recordChat("123", "start");
+  const reopened = open();
+  const {invoiceView} = await import("../dist/invoice-view.js");
+  const html = async period => invoiceView(await reopened.view(period),"",s=>s);
+  assert.match(await html(month), /Активирован · \/start/);
+  assert.match(await html(month), /Напоминаний за январь .*отправлено 1/);
+  assert.match(await html(feb), /Напоминаний за февраль .*отправлено 0/);
+  assert.match(await html(feb), /Ошибка отправки/);
+  assert.equal((await row()).bot.startedAt, first);
+  await save(invoices,{chat:"456"});
+  assert.equal((await row()).bot,null);
+  assert.equal((await row()).sent,"Отправлено");
+});

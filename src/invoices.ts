@@ -3,7 +3,8 @@ import { archive, board, pdfName, type Attachment, type PlaneInvoices } from "./
 import { currentMonth, monthDays, monthLabel } from "./month.js";
 
 type Person = { login: string; name: string; subscriptions: string[]; active: boolean; chat: string };
-type Row = Person & { missing: string[]; sent: string };
+type ChatState = { startedAt: string | null; available: number };
+type Row = Person & { bot: ChatState | null; missing: string[]; sent: string };
 type FileRow = Attachment & { subscription: string; manual?: boolean };
 export type InvoiceView = {
   month: string; people: Row[]; files: FileRow[]; error: string; enabled: boolean; summaryChat: string;
@@ -46,6 +47,7 @@ export class Invoices {
   constructor(path: string, private plane: Pick<PlaneInvoices, "files" | "members" | "pdf">, private send: Send) {
     this.db = new Database(path);
     this.db.exec(`
+      CREATE TABLE IF NOT EXISTS private_chats(chat TEXT PRIMARY KEY, startedAt TEXT, available INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS roster(login TEXT PRIMARY KEY COLLATE NOCASE, data TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, enabled INTEGER, summaryChat TEXT);
       CREATE TABLE IF NOT EXISTS assignments(id TEXT PRIMARY KEY, subscription TEXT);
@@ -58,6 +60,15 @@ export class Invoices {
         this.save({ login, name, subscriptions, active: true, chat: "" });
       }
     })();
+  }
+
+  recordChat(chat: string, event: "start" | "sent" | "forbidden" | "verified") {
+    if (!chatId(chat)) return;
+    // Historical confirmations must never override a newer Telegram event.
+    this.db.prepare(`INSERT INTO private_chats(chat,startedAt,available) VALUES(?,?,?)
+      ON CONFLICT(chat) DO UPDATE SET startedAt=coalesce(private_chats.startedAt,excluded.startedAt),
+      available=excluded.available WHERE ?=0`)
+      .run(chat, event === "start" ? new Date().toISOString() : null, Number(event !== "forbidden"), Number(event === "verified"));
   }
 
   private save(person: Person) {
@@ -88,12 +99,14 @@ export class Invoices {
       return { ...file, manual: !!override, subscription: override ? manual.subscription : matches.length === 1 ? matches[0] : "" };
     });
     const status = this.db.prepare("SELECT status FROM deliveries WHERE month=? AND login=?");
+    const chats = this.db.prepare("SELECT startedAt, available FROM private_chats WHERE chat=?");
     const rows = people.map(p => {
       const own = files.filter(f => f.login === p.login && f.subscription !== "-");
       const missing = p.subscriptions.length ? p.subscriptions.filter(s => !own.some(f => f.subscription === s))
         : own.length ? [] : ["Все инвойсы за месяц"];
       const delivery = status.get(month, p.login) as {status: string} | undefined;
-      return { ...p, missing: error ? [] : missing, sent: delivery?.status ?? "" };
+      const bot = chats.get(p.chat) as ChatState | undefined;
+      return { ...p, bot: bot ?? null, missing: error ? [] : missing, sent: delivery?.status ?? "" };
     });
     return { ...this.settings(), month, files, people: rows, error };
   }
@@ -172,9 +185,16 @@ export class Invoices {
       ON CONFLICT(month,login) DO UPDATE SET status='Отправляется' WHERE ?=1 AND status='Ошибка отправки'`);
     if (!claim.run(month, login, Number(manual)).changes) return false;
     let ok = false;
-    try { await this.send(chat, message); ok = true; } catch { /* Do not log Telegram payloads. */ }
+    let forbidden = false;
+    try {
+      await this.send(chat, message);
+      ok = true;
+    } catch (error) {
+      forbidden = (error as {response?: {error_code?: number}} | null)?.response?.error_code === 403;
+    }
     this.db.prepare("UPDATE deliveries SET status=? WHERE month=? AND login=?")
       .run(ok ? "Отправлено" : "Ошибка отправки", month, login);
+    if (ok || forbidden) this.recordChat(chat, ok ? "sent" : "forbidden");
     return ok;
   }
 

@@ -1,3 +1,4 @@
+import { monthLabel } from "./month.js";
 import type { InvoiceView } from "./invoices.js";
 
 type Person = InvoiceView["people"][number];
@@ -26,6 +27,13 @@ export function invoiceView(data: InvoiceView, csrf: string, escapeHtml: (s: str
   }
 
   const people = data.people.map((person) => {
+    const botClass = !person.bot ? "muted" : person.bot.available ? "confirmed" : "failed";
+    const started = person.bot?.startedAt;
+    const botLabel = !person.chat ? "Нет ID чата" : !person.bot ? "Активация не подтверждена"
+      : !person.bot.available ? "Личные сообщения недоступны"
+      : started ? "Активирован · /start " + new Date(started).toLocaleDateString("ru-RU", {timeZone:"Europe/Minsk"})
+      : "Личный чат подтверждён";
+    const sentClass = person.sent === "Отправлено" ? "confirmed" : person.sent === "Ошибка отправки" ? "failed" : "muted";
     let status = "Всё получено";
     if (!person.active) status = "Участие приостановлено";
     else if (person.missing.length) status = "Ожидает инвойсы";
@@ -33,8 +41,11 @@ export function invoiceView(data: InvoiceView, csrf: string, escapeHtml: (s: str
     return `<li class="invoice-row">
       <div class="invoice-row-title"><strong>${escapeHtml(person.name || person.login)}</strong><small>${status}</small></div>
       ${person.missing.length && person.active ? `<p>Ожидаются: ${escapeHtml(person.missing.join(", "))}</p>` : ""}
-      ${person.active && !person.chat ? '<p class="muted">Telegram не привязан</p>' : ""}
-      ${person.sent ? `<p class="muted">${escapeHtml(person.sent)}</p>` : ""}
+      <dl class="invoice-status">
+        <div><dt>Бот в Telegram</dt><dd class="${botClass}">${botLabel}</dd></div>
+        <div><dt>Напоминание за ${escapeHtml(monthLabel(data.month))}</dt>
+          <dd class="${sentClass}">${escapeHtml(person.sent || "Не отправлялось")}</dd></div>
+      </dl>
       <div class="invoice-actions">
         <details class="invoice-edit">
           <summary aria-label="Настроить участника ${escapeHtml(person.name || person.login)}">Настроить участника</summary>
@@ -85,6 +96,9 @@ export function invoiceView(data: InvoiceView, csrf: string, escapeHtml: (s: str
       </section>
       <section>
         <h2>Участники сбора</h2>
+        <p><strong>Бот доступен у ${data.people.filter(p => p.bot?.available).length} из ${data.people.length}</strong>
+          · Напоминаний за ${escapeHtml(monthLabel(data.month))} отправлено ${data.people.filter(p => p.sent === "Отправлено").length}</p>
+        <p class="muted">Статус бота учитывает последний запуск в личке или результат отправки. Дата показывает первую записанную команду /start. Отправку подтверждает Telegram, прочтение не отслеживается.</p>
         <p class="muted">Если список подписок пуст, бот попросит загрузить все инвойсы только при отсутствии PDF. Изменения списка действуют для всех месяцев.</p>
         ${people ? `<ul class="invoice-list">${people}</ul>` : '<p class="muted">Добавьте первого участника сбора.</p>'}
         <details class="invoice-add">
@@ -125,6 +139,11 @@ const invoiceCss = `
 .invoices .invoice-list { list-style: none; padding: 0; margin: 0; }
 .invoices .invoice-row { border-top: 1px solid #e0e6ef; padding: 14px 0; }
 .invoices .invoice-row p { margin: 4px 0; }
+.invoices .invoice-status { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px 24px; margin: 12px 0; }
+.invoices .invoice-status dt { font-size: .85rem; }
+.invoices .invoice-status dd { margin: 3px 0 0; font-weight: 600; }
+.invoices .confirmed { color: #176942; }
+.invoices .failed { color: #ad3030; }
 .invoices .invoice-row-title small { font-size: .875rem; }
 .invoices .invoice-file {
   display: grid;
@@ -170,9 +189,11 @@ const invoiceCss = `
 }
 .invoices button:not(.quiet):focus-visible { outline-color: #305cb8; }
 @media (max-width: 640px) {
-  .invoices .invoice-file { grid-template-columns: minmax(0, 1fr); }
+  .invoices .invoice-status, .invoices .invoice-file { grid-template-columns: minmax(0, 1fr); }
 }
 @media (prefers-color-scheme: dark) {
+  .invoices .confirmed { color: #7bd8a6; }
+  .invoices .failed { color: #ff9a9a; }
   .invoices .invoice-row { border-color: #334155; }
   .invoices .invoice-actions .quiet { color: #92b5ff; }
   .invoices button:not(.quiet):focus-visible { outline-color: #92b5ff; }

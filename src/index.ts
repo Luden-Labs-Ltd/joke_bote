@@ -114,6 +114,7 @@ console.log("Manager bot config loaded", {
 });
 
 bot.start(async (ctx) => {
+  if (ctx.chat.type === "private") invoices.recordChat(String(ctx.chat.id), "start");
   await ctx.reply(helpText);
   if (ctx.chat.type === "private") {
     await invoices.retryOnStart(String(ctx.chat.id)).catch(() => console.error("Invoice retry check failed"));
