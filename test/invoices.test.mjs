@@ -7,8 +7,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { unzipSync } from "fflate";
-import { Invoices, dueMonth } from "../dist/invoices.js";
-import { PlaneInvoices, billingMonth } from "../dist/invoice-plane.js";
+import { Invoices, dueMonth, invoiceMessageOptions } from "../dist/invoices.js";
+import { PlaneInvoices, billingMonth, board } from "../dist/invoice-plane.js";
 import { handleAdmin } from "../dist/admin.js";
 
 const month = "2026-01";
@@ -79,7 +79,17 @@ test("private monthly reminders skip completed and paused users, survive concurr
   assert.deepEqual(calls.map(x=>x[0]),["123","126","999"]);
   assert.match(calls[0][1],/Codex/);
   assert.doesNotMatch(calls[0][1],/Claude/);
-  assert.match(calls[1][1],/все свои инвойсы/);
+  assert.equal(calls[1][1], `Привет! 👋 Напоминаю, что нужно загрузить инвойсы за январь по рабочим подпискам.
+
+Пожалуйста, закинь их сегодня в Plane в формате PDF. В названии файла укажи своё имя и название сервиса.
+
+Спасибо!`);
+  for (const [,text] of calls.slice(0,2)) {
+    const [link] = invoiceMessageOptions(text).entities;
+    assert.equal(text.slice(link.offset,link.offset + link.length), "Plane");
+    assert.equal(link.url, board);
+  }
+  assert.deepEqual(invoiceMessageOptions(calls[2][1]).entities, []);
 });
 
 test("Plane failure never triggers false reminders, failed Telegram allows manual retry",async()=>{

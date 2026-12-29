@@ -13,7 +13,7 @@ import { captureException, initSentry } from "./sentry.js";
 import { RailwayAlerts } from "./railway.js";
 import { SentryAlerts } from "./sentry-alerts.js";
 import { CommitStore } from "./commit-store.js";
-import { Invoices } from "./invoices.js";
+import { Invoices, invoiceMessageOptions } from "./invoices.js";
 import { PlaneInvoices } from "./invoice-plane.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
@@ -55,7 +55,7 @@ const commitStore = new CommitStore(commitDbFile);
 const invoices = new Invoices(
   process.env.INVOICE_DB_FILE?.trim() || `${dirname(commitDbFile)}/invoices.sqlite`,
   new PlaneInvoices(process.env.INVOICE_PLANE_API_KEY?.trim() || ""),
-  (chat, text) => bot.telegram.sendMessage(Number(chat), text, { link_preview_options: { is_disabled: true } }),
+  (chat, text) => bot.telegram.sendMessage(Number(chat), text, invoiceMessageOptions(text)),
 );
 const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
 const geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";

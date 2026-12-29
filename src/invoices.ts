@@ -31,6 +31,14 @@ export function dueMonth(now: Date) {
   return local.getUTCDate() === Math.min(29, monthDays(month).length) && local.getUTCHours() >= 12 ? month : null;
 }
 
+export function invoiceMessageOptions(text: string) {
+  const offset = text.indexOf("в Plane в формате PDF");
+  return {
+    link_preview_options: { is_disabled: true },
+    entities: offset < 0 ? [] : [{ type: "text_link" as const, offset: offset + 2, length: 5, url: board }],
+  };
+}
+
 export class Invoices {
   private db: Database.Database;
   private running = false;
@@ -171,9 +179,14 @@ export class Invoices {
   }
 
   private remind(month: string, p: Row, manual = false) {
-    const request = p.subscriptions.length ? "Проверь, пожалуйста, инвойсы по подпискам " + p.missing.join(", ") + ". Загрузи недостающие файлы и укажи название подписки в имени PDF."
-      : "Загрузи, пожалуйста, все свои инвойсы за месяц.";
-    return this.deliver(month, p.login, p.chat, "Привет! В Plane за " + monthLabel(month) + " не вижу всех инвойсов. " + request + "\n" + board, manual);
+    const label = monthLabel(month).split(" ")[0];
+    const services = p.subscriptions.length ? "\nНе хватает инвойсов по подпискам: " + p.missing.join(", ") + "." : "";
+    const message = `Привет! 👋 Напоминаю, что нужно загрузить инвойсы за ${label} по рабочим подпискам.${services}
+
+Пожалуйста, закинь их сегодня в Plane в формате PDF. В названии файла укажи своё имя и название сервиса.
+
+Спасибо!`;
+    return this.deliver(month, p.login, p.chat, message, manual);
   }
 
   async tick(now = new Date()) {
