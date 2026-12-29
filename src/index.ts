@@ -13,6 +13,8 @@ import { captureException, initSentry } from "./sentry.js";
 import { RailwayAlerts } from "./railway.js";
 import { SentryAlerts } from "./sentry-alerts.js";
 import { CommitStore } from "./commit-store.js";
+import { Invoices } from "./invoices.js";
+import { PlaneInvoices } from "./invoice-plane.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
 import { classifyCommitFiles, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
@@ -48,7 +50,13 @@ const githubOrganization = process.env.GITHUB_ORGANIZATION?.trim() || "Luden-Lab
 const adminEmail = process.env.ADMIN_EMAIL?.trim() || "";
 const adminPasswordHash = process.env.ADMIN_PASSWORD_HASH?.trim() || "";
 const adminSessionSecret = process.env.ADMIN_SESSION_SECRET?.trim() || "";
-const commitStore = new CommitStore(process.env.COMMIT_DB_FILE?.trim() || `${persistentStateDirectory}/commits.sqlite`);
+const commitDbFile = process.env.COMMIT_DB_FILE?.trim() || `${persistentStateDirectory}/commits.sqlite`;
+const commitStore = new CommitStore(commitDbFile);
+const invoices = new Invoices(
+  process.env.INVOICE_DB_FILE?.trim() || `${dirname(commitDbFile)}/invoices.sqlite`,
+  new PlaneInvoices(process.env.INVOICE_PLANE_API_KEY?.trim() || ""),
+  (chat, text) => bot.telegram.sendMessage(Number(chat), text, { link_preview_options: { is_disabled: true } }),
+);
 const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
 const geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
 const githubCommitModel = process.env.GEMINI_COMMIT_MODEL?.trim() || "gemini-2.5-flash";
@@ -115,7 +123,7 @@ bot.command("chatid", async (ctx) => {
       `chat_id: ${ctx.chat.id}`,
       `chat_type: ${ctx.chat.type}`,
       ctx.chat.type === "private"
-        ? "Add the bot to the target group and run /chatid there."
+        ? "Для напоминаний об инвойсах передайте этот ID администратору лично."
         : "Add this value to TARGET_CHAT_IDS in .env.",
     ].join("\n"),
   );
@@ -423,6 +431,9 @@ async function initializeManagerBot(): Promise<void> {
   });
 
   console.log("Manager bot is starting", { botUsername: process.env.BOT_USERNAME || null });
+  const checkInvoices = () => void invoices.tick().catch(() => console.error("Invoice reminder check failed"));
+  checkInvoices();
+  setInterval(checkInvoices, 5 * 60_000);
   scheduleAllMeetingAnnouncements();
   scheduleMeetingTestAnnouncement();
   scheduleMeetingSummaryChecks();
@@ -522,7 +533,7 @@ function startWebhookServer(): void {
       return;
     }
     try {
-      if (await handleAdmin(request, response, commitStore, { email: adminEmail, passwordHash: adminPasswordHash, sessionSecret: adminSessionSecret, geminiApiKey, geminiModel: githubCommitModel, githubApiToken })) return;
+      if (await handleAdmin(request, response, commitStore, { invoices, email: adminEmail, passwordHash: adminPasswordHash, sessionSecret: adminSessionSecret, geminiApiKey, geminiModel: githubCommitModel, githubApiToken })) return;
     } catch (error) {
       captureException(error, "admin.request");
       console.error("Admin request failed", error);
