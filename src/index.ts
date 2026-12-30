@@ -1,3 +1,5 @@
+import { BguDigest, bguConfig } from "./bgu.js";
+import { readBgu } from "./bgu-plane.js";
 import { invoiceHelp, registerInvoiceUploads } from "./invoice-telegram.js";
 import { IncidentFeed } from "./incident-feed.js";
 import { alertView } from "./alert-view.js";
@@ -53,8 +55,9 @@ const adminPasswordHash = process.env.ADMIN_PASSWORD_HASH?.trim() || "";
 const adminSessionSecret = process.env.ADMIN_SESSION_SECRET?.trim() || "";
 const commitDbFile = process.env.COMMIT_DB_FILE?.trim() || `${persistentStateDirectory}/commits.sqlite`;
 const commitStore = new CommitStore(commitDbFile);
+const invoiceDbFile = process.env.INVOICE_DB_FILE?.trim() || `${dirname(commitDbFile)}/invoices.sqlite`;
 const invoices = new Invoices(
-  process.env.INVOICE_DB_FILE?.trim() || `${dirname(commitDbFile)}/invoices.sqlite`,
+  invoiceDbFile,
   new PlaneInvoices(process.env.INVOICE_PLANE_API_KEY?.trim() || ""),
   (chat, text) => bot.telegram.sendMessage(Number(chat), text, invoiceMessageOptions(text)),
 );
@@ -444,6 +447,21 @@ async function initializeManagerBot(): Promise<void> {
   const checkInvoices = () => void invoices.tick().catch(() => console.error("Invoice reminder check failed"));
   checkInvoices();
   setInterval(checkInvoices, 5 * 60_000);
+  if (process.env.BGU_RECIPIENTS?.trim()) {
+    try {
+      const digest = new BguDigest(invoiceDbFile, {
+        ...bguConfig(process.env.BGU_RECIPIENTS, process.env.BGU_MANAGER_CHAT_ID?.trim() || ""),
+        recipient: login => invoices.privateRecipient(login),
+        read: () => readBgu(process.env.INVOICE_PLANE_API_KEY?.trim() || ""),
+        send: (chat, text) => bot.telegram.sendMessage(Number(chat), text, { link_preview_options: { is_disabled: true } }),
+      });
+      const checkBgu = () => void digest.tick().catch(() => console.error("BGU digest check failed"));
+      checkBgu();
+      setInterval(checkBgu, 5 * 60_000);
+    } catch {
+      console.error("BGU digest disabled: check configuration and storage");
+    }
+  }
   scheduleAllMeetingAnnouncements();
   scheduleMeetingTestAnnouncement();
   scheduleMeetingSummaryChecks();

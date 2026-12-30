@@ -98,6 +98,12 @@ export class Invoices {
     return { enabled: !!row.enabled, summaryChat: row.summaryChat };
   }
 
+  privateRecipient(login: string) {
+    const person = this.people().find(p => p.login === login && p.active && p.chat);
+    if (!person || !this.db.prepare("SELECT 1 FROM private_chats WHERE chat=? AND available=1").get(person.chat)) return;
+    return { chat: chatId(person.chat), name: person.name };
+  }
+
   uploader(chat: string) {
     return chat ? this.people().find(p => p.active && p.chat === chat) : undefined;
   }

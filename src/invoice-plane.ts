@@ -1,3 +1,4 @@
+import { planeList } from "./plane-list.js";
 import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
 import { projectSeeds } from "./project-seeds.js";
@@ -29,21 +30,8 @@ export class PlaneInvoices {
     });
   }
 
-  private async list<T>(path: string): Promise<T[]> {
-    const rows: T[] = [];
-    let cursor = "";
-    for (let page = 0; page < 50; page++) {
-      const response = await this.api(path + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""));
-      if (!response.ok) throw new Error("Plane unavailable");
-      const data = await response.json();
-      if (Array.isArray(data)) return rows.concat(data);
-      if (!Array.isArray(data.results)) throw new Error("Invalid Plane result");
-      rows.push(...data.results);
-      if (!data.next_page_results) return rows;
-      if (!data.next_cursor || cursor === data.next_cursor) break;
-      cursor = data.next_cursor;
-    }
-    throw new Error("Incomplete Plane results");
+  private list<T>(path: string) {
+    return planeList<T>(path, url => this.api(url));
   }
 
   async members() {
