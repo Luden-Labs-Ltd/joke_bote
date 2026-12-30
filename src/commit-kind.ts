@@ -31,6 +31,17 @@ export function hasUnavailableCodeDiff(files: { filename: string; patch?: string
       && !/\.(?:avif|gif|jpe?g|png|webp|ico|mp3|m4a|ogg|wav|mp4|webm|woff2?|ttf|otf)$/i.test(file.filename));
 }
 
+export function isCommentOnlyCommit(files: { filename: string; patch?: string; status?: string }[] | undefined): boolean {
+  const codeFiles = files?.filter((file) => fileKind(file.filename) === "code") ?? [];
+  if (!codeFiles.length || codeFiles.some((file) => !/\.[cm]?[jt]sx?$/i.test(file.filename)
+    || (file.status && file.status !== "modified") || !file.patch)) return false;
+  const changed = codeFiles.flatMap((file) => file.patch!.split("\n")
+    .filter((line) => /^[+-](?![+-])/.test(line))
+    .map((line) => line.slice(1).trim())
+    .filter(Boolean));
+  return changed.length > 0 && changed.every((line) => /^(?:\/\/|\/\*|\*|\*\/)/.test(line));
+}
+
 export function formatCodeDiff(files: { filename: string; patch?: string }[] | undefined): string {
   const codeFiles = (files ?? []).filter((file) => fileKind(file.filename) === "code" && file.patch);
   const full = codeFiles.map((file) => `Файл: ${file.filename}\n${file.patch}`).join("\n\n");

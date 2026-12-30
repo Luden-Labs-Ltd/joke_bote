@@ -18,7 +18,7 @@ import { Invoices, invoiceMessageOptions } from "./invoices.js";
 import { PlaneInvoices } from "./invoice-plane.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
-import { classifyCommitFiles, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
+import { classifyCommitFiles, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isCommentOnlyCommit, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
 import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, shouldNotifyCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
@@ -696,6 +696,9 @@ function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCom
 }
 
 async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubCommit, changeDetails: GitHubCommitDetails, kind: CommitKind): Promise<GitHubCommitAnalysis> {
+  if (isCommentOnlyCommit(changeDetails.files)) {
+    return { purpose: "docs", summary: "Обновлены комментарии в коде; поведение приложения не изменено." };
+  }
   if (kind === "tests_docs") {
     const purpose = supportOnlyPurpose(changeDetails.files, kind) ?? "unknown";
     const fallback = `${commitPurposeLabel(purpose)}. Изменений кода приложения в этом коммите нет.`;

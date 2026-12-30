@@ -273,7 +273,7 @@ export class CommitStore {
   }
 
   markCommitDelivered(repository: string, sha: string, chatId: number, treeSha?: string): void {
-    this.db.prepare("INSERT INTO commit_deliveries(repository, sha, chat_id, tree_sha) VALUES (?, ?, ?, ?) ON CONFLICT(repository, sha, chat_id) DO UPDATE SET tree_sha = COALESCE(excluded.tree_sha, tree_sha)").run(repository, sha, chatId, treeSha ?? null);
+    this.db.prepare("INSERT INTO commit_deliveries(repository, sha, chat_id, tree_sha, delivered_at) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) ON CONFLICT(repository, sha, chat_id) DO UPDATE SET tree_sha = COALESCE(excluded.tree_sha, tree_sha)").run(repository, sha, chatId, treeSha ?? null);
   }
 
   wasCommitDelivered(repository: string, sha: string, chatId: number): boolean {

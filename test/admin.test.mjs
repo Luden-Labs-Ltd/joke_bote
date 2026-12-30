@@ -85,6 +85,22 @@ test("legacy databases migrate without treating unclassified commits as product 
   }
 });
 
+test("tree receipts remain usable after migrating a legacy delivery table", () => {
+  const folder = mkdtempSync(join(tmpdir(), "manager-delivery-migration-"));
+  const path = join(folder, "commits.sqlite");
+  try {
+    const legacy = new Database(path);
+    legacy.exec("CREATE TABLE commit_deliveries (repository TEXT NOT NULL, sha TEXT NOT NULL, chat_id INTEGER NOT NULL, tree_sha TEXT, PRIMARY KEY(repository, sha, chat_id))");
+    legacy.close();
+    const store = new CommitStore(path);
+    store.markCommitDelivered("org/app", "a".repeat(40), 42, "same-tree");
+    assert.equal(store.wasTreeDelivered("org/app", "same-tree", 42), true);
+    assert.equal(store.wasTreeDelivered("org/app", "other-tree", 42), false);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
 test("product catalog groups repositories, keeps tracker-only projects and publishes reviewed drafts", () => {
   const folder = mkdtempSync(join(tmpdir(), "manager-projects-"));
   try {

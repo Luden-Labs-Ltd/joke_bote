@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isCommentOnlyCommit, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+
+test("a code comment correction is not a product change", () => {
+  const comment = { filename: "apps/mobile/src/pages/journey/model/work.ts", status: "modified", patch: "@@ -29,7 +29,7 @@\n-/** The server sorts codes as text. */\n+/** The server now orders lessons by number. */\n const place = () => lessonNumber()" };
+  assert.equal(isCommentOnlyCommit([comment]), true);
+  assert.equal(isCommentOnlyCommit([comment, { filename: "README.md", status: "modified" }]), true);
+  assert.equal(isCommentOnlyCommit([{ ...comment, patch: "-const place = 1\n+const place = 2" }]), false);
+  assert.equal(isCommentOnlyCommit([{ ...comment, patch: undefined }]), false);
+  assert.equal(isCommentOnlyCommit([{ ...comment, status: "added" }]), false);
+});
 import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, shouldNotifyCommitPurpose, supportOnlyPurpose } from "../dist/commit-purpose.js";
 
 test("notifies only verified code changes while keeping support and unknown analyses in history", () => {
