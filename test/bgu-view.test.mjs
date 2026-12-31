@@ -111,3 +111,17 @@ test("progress counts only completed deadlines today and separates review and ov
   assert.match(personal([task(1)],alex,today,10),/⬜{10} 0% закрыто/);
   assert.match(personal([tasks[0],overdue],alex,today,10),/🟩{10} 100% закрыто/u);
 });
+
+test("manager sees each member's personal progress without a misleading zero for missing deadlines", () => {
+  const tasks = [
+    task(1, {group:"completed"}), task(2, {state:"In Review"}), task(3),
+    task(4, {assignees:[lena.id], group:"completed"}),
+    task(5, {assignees:["other"],due:"2026-12-29"}),
+  ];
+  const report = summary(tasks, [alex,lena,{id:"other",name:"Ира"}], today);
+  const bar = personal(tasks,alex,today,10).split("\n")[1];
+  assert.ok(report.includes("Алекс · осталось 1 из 3, готово 1, на проверке 1\n" + bar));
+  assert.match(report,/Лена · .*\n🟩{10} 100% закрыто/u);
+  assert.match(report,/Ира · На сегодня задач нет · просрочено 1/);
+  assert.equal(report.match(/% закрыто/g).length,2);
+});

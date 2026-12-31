@@ -110,7 +110,7 @@ export function allDone(tasks: Task[], member: Member, today: string): boolean {
   return done.length > 0 && !dueToday.length && !overdue.length && !review.length;
 }
 
-function counts(categories: Categories, today: string, includes: (task: Task) => boolean): string {
+function counts(categories: Categories, today: string, includes: (task: Task) => boolean, showProgress = false): string {
   const { dueToday, overdue, done, review } = categories;
   const openToday = dueToday.filter(includes).length;
   const doneToday = done.filter(includes).length;
@@ -120,9 +120,11 @@ function counts(categories: Categories, today: string, includes: (task: Task) =>
   const late = overdue.filter(includes).length;
   const lateInReview = inReview.length - inReviewToday;
   const parts = [`осталось ${openToday} из ${totalToday}, готово ${doneToday}, на проверке ${inReviewToday}`];
+  if (showProgress && !totalToday) parts[0] = progress(0, 0);
   if (late) parts.push(`просрочено ${late}`);
   if (lateInReview) parts.push(`на проверке с прошедшим сроком ${lateInReview}`);
-  return parts.join(" · ");
+  const bar = showProgress && totalToday ? "\n" + progress(doneToday, totalToday) : "";
+  return parts.join(" · ") + bar;
 }
 
 export function summary(tasks: Task[], members: Member[], today: string): string {
@@ -138,13 +140,12 @@ export function summary(tasks: Task[], members: Member[], today: string): string
   const unknown = (task: Task) => task.assignees.some(id => !roster.has(id));
   const relevant = [...overdue, ...dueToday, ...done, ...review];
   const people = [...roster].map(([id, name]) =>
-    `${shortText(name, 80)} · ${counts(categories, today, task => task.assignees.includes(id))}`);
+    `${shortText(name, 80)} · ${counts(categories, today, task => task.assignees.includes(id), true)}`);
   people.push(`Без исполнителя · ${counts(categories, today, unassigned)}`);
   if (relevant.some(unknown)) people.push(`Исполнители вне списка · ${counts(categories, today, unknown)}`);
 
   return message(heading, [
-    "",
-    ...people,
+    ...people.map(line => "\n" + line),
     ...workItemLines("Просрочено", overdue),
     ...workItemLines("Срок сегодня", dueToday),
   ]);
