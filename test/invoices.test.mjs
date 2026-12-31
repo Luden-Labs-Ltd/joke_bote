@@ -148,6 +148,12 @@ test("admin protects invoice views, downloads and POST, escapes filenames",async
   assert.equal((await post("bad")).status,403);
   assert.equal((await post(sign(session))).status,303);
   assert.equal((await invoices.view(month)).enabled,true);
+  const costs=url.replace("/invoices","/costs");
+  assert.equal((await fetch(costs,{redirect:"manual"})).status,303);
+  const saveCost=csrf=>fetch(costs,{method:"POST",headers,redirect:"manual",body:form({action:"save",csrf,account:"<test>",service:"AWS",estimate:"10"})});
+  assert.equal((await saveCost("bad")).status,403);
+  assert.equal((await saveCost(sign(session))).status,303);
+  assert.match(await (await fetch(costs,{headers})).text(), /&lt;test&gt;/);
   const download=await fetch(url+"&download=zip",{headers});
   assert.equal(download.headers.get("content-type"),"application/zip");
   assert.equal(download.headers.get("cache-control"),"no-store");

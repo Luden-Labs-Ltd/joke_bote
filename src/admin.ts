@@ -1,3 +1,4 @@
+import { costView } from "./cost-view.js";
 import type { Invoices } from "./invoices.js";
 import { invoiceView } from "./invoice-view.js";
 import { createHash, createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
@@ -7,7 +8,7 @@ import { generateAuthorInsight } from "./author-insight.js";
 import { currentMonth, monthDays, monthLabel, selectedMonth } from "./month.js";
 import { generateProjectDraft } from "./project-description.js";
 
-type AdminConfig = { invoices?: Invoices; email: string; passwordHash: string; sessionSecret: string; geminiApiKey?: string; geminiModel?: string; githubApiToken?: string };
+type AdminConfig = { liveCosts?: () => string; invoices?: Invoices; email: string; passwordHash: string; sessionSecret: string; geminiApiKey?: string; geminiModel?: string; githubApiToken?: string };
 const failedLogins = new Map<string, { attempts: number; until: number }>();
 
 export async function handleAdmin(request: IncomingMessage, response: ServerResponse, store: CommitStore, config: AdminConfig): Promise<boolean> {
@@ -75,6 +76,11 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
     const id = Number(form.get("id"));
     const postMonth = selectedMonth(form.get("month"));
     try {
+      if (url.pathname === "/admin/costs" && config.invoices) {
+        config.invoices.costs.update(form);
+        redirect(response, `/admin/costs?month=${postMonth}`);
+        return true;
+      }
       if (url.pathname === "/admin/invoices" && config.invoices) {
         if (form.get("month") !== postMonth) throw new Error("Проверьте месяц.");
         await config.invoices.update(form, postMonth);
@@ -147,6 +153,11 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
     return true;
   }
 
+  if (url.pathname === "/admin/costs" && request.method === "GET" && config.invoices) {
+    sendHtml(response, page("Расходы", `<h1>Расходы</h1><a href="/admin/invoices?month=${month}">Инвойсы за этот месяц</a>` + monthPicker(month) + (month === currentMonth() ? config.liveCosts?.() ?? "" : "") + costView(config.invoices.costs.view(month), csrf, escapeHtml), true, csrf));
+    return true;
+  }
+
   if (url.pathname === "/admin/invoices" && request.method === "GET" && config.invoices) {
     const target = url.searchParams.get("download");
     if (target) {
@@ -163,7 +174,7 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
       }
     } else {
       const view = await config.invoices.view(month);
-      sendHtml(response, page("Инвойсы", monthPicker(month) + invoiceView(view, csrf, escapeHtml), true, csrf));
+      sendHtml(response, page("Инвойсы", `<a href="/admin/costs?month=${month}">Расходы за этот месяц</a>` + monthPicker(month) + invoiceView(view, csrf, escapeHtml), true, csrf));
     }
     return true;
   }
@@ -360,7 +371,7 @@ function loginPage(error: boolean): string {
 
 function page(title: string, content: string, authenticated: boolean, csrf = ""): string {
   return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Manager Bot</title><style>${css}${mobileHeaderCss}${dashboardCss}${polishCss}${interactionCss}${responsiveFilterCss}${activityCss}${profileDetailCss}${monthCss}</style></head><body>
-    ${authenticated ? `<header><a class="brand" href="/admin">Manager Bot</a><nav><a href="/admin">Обзор</a><a href="/admin/people">Сотрудники</a><a href="/admin/projects">Проекты</a><a href="/admin/invoices">Инвойсы</a><a href="/admin/commits">Коммиты</a><a href="/admin/import">Загрузка</a></nav><form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="quiet" data-loading-label="Выходим…">Выйти</button></form></header>` : ""}
+    ${authenticated ? `<header><a class="brand" href="/admin">Manager Bot</a><nav><a href="/admin">Обзор</a><a href="/admin/people">Сотрудники</a><a href="/admin/projects">Проекты</a><a href="/admin/invoices">Инвойсы</a><a href="/admin/costs">Расходы</a><a href="/admin/commits">Коммиты</a><a href="/admin/import">Загрузка</a></nav><form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="quiet" data-loading-label="Выходим…">Выйти</button></form></header>` : ""}
     <main>${content}</main><script>${interactionJs}</script></body></html>`;
 }
 

@@ -1,3 +1,4 @@
+import { Costs } from "./costs.js";
 import { createHash, randomUUID } from "node:crypto";
 import Database from "better-sqlite3";
 import { archive, board, maxPdf, pdfName, type Attachment, type PlaneInvoices } from "./invoice-plane.js";
@@ -52,12 +53,14 @@ export function invoiceMessageOptions(text: string) {
 }
 
 export class Invoices {
+  readonly costs: Costs;
   private db: Database.Database;
   private running = false;
   private downloading = false;
   private queue = Promise.resolve();
   constructor(path: string, private plane: Pick<PlaneInvoices, "files" | "members" | "pdf" | "upload">, private send: Send) {
     this.db = new Database(path);
+    this.costs = new Costs(this.db);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS telegram_files(id TEXT PRIMARY KEY, login TEXT, month TEXT, digest TEXT, service TEXT);
       CREATE TABLE IF NOT EXISTS reminder_batches(month TEXT PRIMARY KEY, revision TEXT NOT NULL, result TEXT NOT NULL);
@@ -74,6 +77,10 @@ export class Invoices {
         this.save({ login, name, subscriptions, active: true, chat: "" });
       }
     })();
+  }
+
+  startCostCollection(start: (db: Database.Database) => () => string) {
+    return start(this.db);
   }
 
   recordChat(chat: string, event: "start" | "sent" | "forbidden" | "verified") {

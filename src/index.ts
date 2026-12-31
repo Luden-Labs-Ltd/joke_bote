@@ -61,6 +61,16 @@ const invoices = new Invoices(
   new PlaneInvoices(process.env.INVOICE_PLANE_API_KEY?.trim() || ""),
   (chat, text) => bot.telegram.sendMessage(Number(chat), text, invoiceMessageOptions(text)),
 );
+let liveCosts: (() => string) | undefined;
+if (process.env.COSTS_CONFIG) {
+  try {
+    const { launchCosts } = await import("../scripts/cost-runtime.mjs");
+    liveCosts = invoices.startCostCollection(launchCosts);
+  } catch {
+    console.error("Cost collection could not start. Check billing configuration and history.");
+    liveCosts = () => "<p>Не удалось запустить сбор расходов.</p>";
+  }
+}
 const geminiApiKey = process.env.GEMINI_API_KEY?.trim();
 const geminiModel = process.env.GEMINI_MODEL?.trim() || "gemini-2.5-flash";
 const githubCommitModel = process.env.GEMINI_COMMIT_MODEL?.trim() || "gemini-2.5-flash";
@@ -561,7 +571,7 @@ function startWebhookServer(): void {
       return;
     }
     try {
-      if (await handleAdmin(request, response, commitStore, { invoices, email: adminEmail, passwordHash: adminPasswordHash, sessionSecret: adminSessionSecret, geminiApiKey, geminiModel: githubCommitModel, githubApiToken })) return;
+      if (await handleAdmin(request, response, commitStore, { invoices, liveCosts, email: adminEmail, passwordHash: adminPasswordHash, sessionSecret: adminSessionSecret, geminiApiKey, geminiModel: githubCommitModel, githubApiToken })) return;
     } catch (error) {
       captureException(error, "admin.request");
       console.error("Admin request failed", error);
