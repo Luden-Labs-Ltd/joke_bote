@@ -1,4 +1,5 @@
 import "./inbound.js";
+import { museumAlert } from "./museum-alert.js";
 import { stage } from "./railway.js";
 import { AlertQueue, type Alert } from "./alert-queue.js";
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -172,6 +173,13 @@ export class SentryAlerts extends AlertQueue {
       const registry = JSON.parse(process.env.TRAFFIC_ORIGINS);
       if (!Object.hasOwn(registry, origin)) return 403;
       const [traffic_project, traffic_service, traffic_environment] = registry[origin];
+      if (typeof message === "string" && message.startsWith("LLAdmin1 ")) {
+        if (traffic_project !== "museum" || traffic_service !== "museum-api" ||
+            traffic_environment !== "production") return 403;
+        const security = museumAlert(message, now);
+        if (!security) return 400;
+        return this.enqueue(security, now);
+      }
       const alert = trafficAlert({ message, tags: { traffic_project, traffic_service, traffic_environment } }, "", time);
       if (!alert) return 400;
       try {
