@@ -10,7 +10,7 @@ export function museumAlert(message: string, now: number): Alert | undefined {
   const login = kind === "login";
   const scope = kind === "all" ? "Все операции" : kind === "success" ? "Успешные платежи" : "Ошибки платежей";
   return {
-    key: "museum-security:" + id,
+    key: ["museum-security", kind, admin, network, id].join(":"),
     text: [
       "Museum · PROD",
       login ? "🟠 Вход администратора с нового IP" : "📥 Выгрузка Excel с транзакциями",

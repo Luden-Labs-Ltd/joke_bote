@@ -27,10 +27,20 @@ export class AlertQueue {
   protected enqueue(alert: Alert, now: number): number {
     if (alert.signal && !shouldDeliverSignal(alert.signal)) return 204;
     if (this.feed && alert.signal) return this.feed.accept(alert.key, alert.text, alert.signal, now);
-    const insert = this.db.prepare("INSERT OR IGNORE INTO deliveries(key, chat, text, next) VALUES (?, ?, ?, ?)");
+    const insert = this.db.prepare("INSERT OR IGNORE INTO deliveries(key, chat, text, next, sent) VALUES (?, ?, ?, ?, ?)");
+    const known = this.db.prepare("SELECT 1 FROM deliveries WHERE chat=? AND key GLOB ? LIMIT 1");
     this.db.transaction((item: Alert) => {
-      this.db.prepare("DELETE FROM deliveries WHERE sent <= ?").run(now - 30 * 60_000);
-      for (const chat of this.chats) insert.run(item.key, chat, item.text, now);
+      // Keep the pseudonymous Museum journal on the existing persistent volume.
+      this.db.prepare(`DELETE FROM deliveries WHERE sent <= ? AND
+        (key NOT GLOB 'museum-security:*' OR sent <= ?)`).run(now - 30 * 60_000, now - 90 * 86400000);
+      for (const chat of this.chats) {
+        // Keys are strictly validated before enqueue. Match the same administrator
+        // and network, across restarts. An export must never suppress a new IP.
+        const repeated = item.key.startsWith("museum-security:login:") &&
+          !!known.get(chat, item.key.slice(0, item.key.lastIndexOf(":") + 1) + "*");
+        const text = repeated ? item.text.replace("с нового IP", "с известного IP") : item.text;
+        insert.run(item.key, chat, text, now, repeated ? now : null);
+      }
     })(alert);
     return 202;
   }
@@ -50,7 +60,7 @@ export class AlertQueue {
         try {
           await send(chat, text);
         } catch {
-          if (attempts >= 9) {
+          if (attempts >= 9 && !key.startsWith("museum-security:")) {
             this.db.prepare("DELETE FROM deliveries WHERE key = ? AND chat = ?").run(key, chat);
             console.error("Alert delivery abandoned after 10 attempts");
             continue;

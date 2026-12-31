@@ -30,3 +30,24 @@ test('only signed Museum PROD can deliver security events, once per ID', async t
   assert.match(sent[0],/нового IP/);
   assert.ok(sent.slice(1).every(x=>x.includes('Excel') && x.includes('строк 23')));
 });
+
+test('journal keeps all logins but only alerts on unseen addresses after restart',async t=>{
+  const {mkdtempSync,rmSync}=await import('node:fs');
+  const {tmpdir}=await import('node:os');
+  const {join}=await import('node:path');
+  const {museumAlert}=await import('../dist/museum-alert.js');
+  const dir=mkdtempSync(join(tmpdir(),'museum-audit-'));
+  const open=()=>new SentryAlerts(join(dir,'events.sqlite'),'test',new Set([-1]));
+  let q=open();
+  t.after(()=>{q.close();rmSync(dir,{recursive:true,force:true})});
+  const now=Date.now(),sent=[];
+  for(const [i,network] of ['aaaaaaaaaaaa','aaaaaaaaaaaa','bbbbbbbbbbbb'].entries()){
+    const time=now+i*3600000;
+    const alert=museumAlert(`LLAdmin1 11111111-1111-4111-8111-11111111111${i} ${time} login 12345678 ${network} 0`,time);
+    q.enqueue(alert,time);
+    await q.flush(async(_,text)=>sent.push(text),time);
+    q.close();q=open();
+  }
+  assert.equal(sent.length,2);
+  assert.equal(q.db.prepare("SELECT count(*) AS n FROM deliveries").get().n,3);
+});
