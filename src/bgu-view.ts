@@ -74,6 +74,14 @@ function message(heading: string, lines: string[]): string {
   return body + shortenedFooter;
 }
 
+function progress(done: number, total: number): string {
+  if (!total) return "На сегодня задач нет";
+  const ratio = done / total;
+  const filled = done === total ? 10 : Math.min(9, Math.round(10 * ratio));
+  const percent = done === total ? 100 : Math.min(99, Math.round(100 * ratio));
+  return `${"🟩".repeat(filled)}${"⬜".repeat(10 - filled)} ${percent}% закрыто`;
+}
+
 export function personal(tasks: Task[], member: Member, today: string, hour: number): string | null {
   const { overdue, dueToday, done, review } = memberTasks(tasks, member, today);
   if (!overdue.length && !dueToday.length) return null;
@@ -83,7 +91,8 @@ export function personal(tasks: Task[], member: Member, today: string, hour: num
   const total = dueToday.length + done.length + inReview;
   const heading = [
     `${shortText(member.name, 80)}, напоминание по ${project} на ${time} (${dateLabel(today)})`,
-    `Срок сегодня · всего ${total}, готово ${done.length}, на проверке ${inReview}, осталось ${dueToday.length}`,
+    progress(done.length, total),
+    ...(total ? [`Срок сегодня · всего ${total}, готово ${done.length}, на проверке ${inReview}, осталось ${dueToday.length}`] : []),
     `Просрочено · ${overdue.length}`,
   ].join("\n");
   return message(heading, [

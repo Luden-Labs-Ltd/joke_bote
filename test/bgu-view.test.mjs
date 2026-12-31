@@ -100,3 +100,14 @@ test("large reports fit Telegram without breaking issue links or surrogate pairs
     assert.ok(links.every(url => /^https:\/\/tracker\.luden-labs\.com\/project\/browse\/BGU-\d+\/$/.test(url)));
   }
 });
+
+test("progress counts only completed deadlines today and separates review and overdue", () => {
+  const overdue = task(20, {due:"2026-12-29"});
+  const tasks = Array.from({length:7},(_,i)=>task(i, i<3 ? {group:"completed"} : i===3 ? {state:"In Review"} : {}));
+  const text = personal([...tasks,overdue],alex,today,10);
+  assert.match(text,/🟩🟩🟩🟩⬜⬜⬜⬜⬜⬜ 43% закрыто/);
+  assert.match(text,/готово 3, на проверке 1, осталось 3/);
+  assert.doesNotMatch(personal([overdue],alex,today,10),/%|NaN/);
+  assert.match(personal([task(1)],alex,today,10),/⬜{10} 0% закрыто/);
+  assert.match(personal([tasks[0],overdue],alex,today,10),/🟩{10} 100% закрыто/u);
+});
