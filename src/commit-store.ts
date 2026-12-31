@@ -1,3 +1,4 @@
+import { CommitAuditStore } from "./commit-audit.js";
 import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
@@ -27,6 +28,7 @@ export type Project = { id: number; name: string; description: string; draft: st
 
 export class CommitStore {
   private db: Database.Database;
+  readonly audit: CommitAuditStore;
 
   constructor(path: string) {
     mkdirSync(dirname(path), { recursive: true });
@@ -101,6 +103,9 @@ export class CommitStore {
     for (const column of ["patch_hash", "source_ref"]) {
       if (!columns.some(item => item.name === column)) this.db.exec("ALTER TABLE commit_deliveries ADD COLUMN " + column + " TEXT");
     }
+    if (!columns.some(c => c.name === "message_id")) this.db.exec("ALTER TABLE commit_deliveries ADD COLUMN message_id INTEGER");
+    if (!columns.some(c => c.name === "author")) this.db.exec("ALTER TABLE commit_deliveries ADD COLUMN author TEXT");
+    this.audit = new CommitAuditStore(this.db);
     this.db.exec("CREATE INDEX IF NOT EXISTS commit_deliveries_patch ON commit_deliveries(repository, chat_id, patch_hash, delivered_at) WHERE patch_hash IS NOT NULL");
     this.db.exec("CREATE INDEX IF NOT EXISTS commit_deliveries_tree ON commit_deliveries(repository, chat_id, tree_sha)");
     if (!(this.db.pragma("table_info(monthly_author_insights)") as { name: string }[]).some((column) => column.name === "stats_version")) {
@@ -277,11 +282,11 @@ export class CommitStore {
     this.db.prepare("UPDATE commits SET summary = ?, purpose = ? WHERE repository = ? AND sha = ?").run(summary, purpose, repository, sha);
   }
 
-  markCommitDelivered(repository: string, sha: string, chatId: number, treeSha?: string, patchHash?: string, ref?: string): void {
-    this.db.prepare(`INSERT INTO commit_deliveries(repository, sha, chat_id, tree_sha, patch_hash, source_ref, delivered_at)
-      VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+  markCommitDelivered(repository: string, sha: string, chatId: number, treeSha?: string, patchHash?: string, ref?: string, messageId?: number, author?: string): void {
+    this.db.prepare(`INSERT INTO commit_deliveries(repository, sha, chat_id, tree_sha, patch_hash, source_ref, message_id, author, delivered_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
       ON CONFLICT(repository, sha, chat_id) DO UPDATE SET tree_sha = COALESCE(excluded.tree_sha, tree_sha)`)
-      .run(repository, sha, chatId, treeSha ?? null, patchHash ?? null, ref ?? null);
+      .run(repository, sha, chatId, treeSha ?? null, patchHash ?? null, ref ?? null, messageId ?? null, author ?? null);
   }
 
   wasPatchDelivered(repository: string, hash: string, chatId: number, ref?: string): boolean {

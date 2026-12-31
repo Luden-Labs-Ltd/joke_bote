@@ -111,12 +111,12 @@ export async function deliverGitHubCommitMessages(input: {
   ref?: string;
   token?: string;
   chatIds: number[];
-  messages: { sha: string; text: string; patchHash?: string; mergeTreeSha?: string; parentShas?: string[] }[];
+  messages: { sha: string; text: string; author?: string; patchHash?: string; mergeTreeSha?: string; parentShas?: string[] }[];
   wasDelivered: (sha: string, chatId: number) => boolean;
   wasTreeDelivered: (treeSha: string, chatId: number) => boolean;
   wasPatchDelivered: (hash: string, chatId: number) => boolean;
-  markDelivered: (sha: string, chatId: number, treeSha?: string, patchHash?: string) => void;
-  send: (chatId: number, text: string) => Promise<unknown>;
+  markDelivered: (sha: string, chatId: number, treeSha?: string, patchHash?: string, messageId?: number, author?: string) => void;
+  send: (chatId: number, text: string) => Promise<{message_id: number}>;
   fetchImpl?: typeof fetch;
 }): Promise<unknown[]> {
   const failures: unknown[] = [];
@@ -139,8 +139,8 @@ export async function deliverGitHubCommitMessages(input: {
           fetchImpl: input.fetchImpl,
         });
         if (skip) continue;
-        await input.send(chatId, item.text);
-        input.markDelivered(item.sha, chatId, item.mergeTreeSha, item.patchHash);
+        const sent = await input.send(chatId, item.text);
+        input.markDelivered(item.sha, chatId, item.mergeTreeSha, item.patchHash, sent?.message_id, item.author);
       } catch (error) {
         failures.push(error);
       }

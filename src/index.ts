@@ -1,3 +1,4 @@
+import { runCommitAudit, reviewCommit } from "./commit-audit.js";
 import { BguDigest, bguConfig } from "./bgu.js";
 import { readBgu } from "./bgu-plane.js";
 import { invoiceHelp, registerInvoiceUploads } from "./invoice-telegram.js";
@@ -454,6 +455,27 @@ async function initializeManagerBot(): Promise<void> {
   });
 
   console.log("Manager bot is starting", { botUsername: process.env.BOT_USERNAME || null });
+  if (geminiApiKey && githubCommitChatIds.size && githubWebhookSecret) {
+    const check = async () => {
+      try {
+        const counts = await runCommitAudit(commitStore.audit, {
+          load: async (repo, sha) => (await getGitHubCommitDetails(repo, sha)).files,
+          review: (item, diff, advice) => reviewCommit(geminiApiKey, githubCommitModel, item, diff, advice),
+          edit: async (item, delivery, correction) => {
+            if (!githubCommitChatIds.has(delivery.chat_id)) throw new Error("Inactive destination");
+            const url = `https://github.com/${item.repository}/commit/${item.sha}`;
+            const text = renderCommitMessage(item.repository, delivery.author, url, correction);
+            await bot.telegram.editMessageText(delivery.chat_id, delivery.message_id, undefined, text,
+              { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
+          },
+        });
+        if (counts) console.log("Commit audit complete", counts);
+      } catch { console.error("Commit audit failed"); }
+    };
+    console.log("Commit audit enabled every 3 hours");
+    void check();
+    setInterval(check, 5 * 60_000);
+  }
   const checkInvoices = () => void invoices.tick().catch(() => console.error("Invoice reminder check failed"));
   checkInvoices();
   setInterval(checkInvoices, 5 * 60_000);
@@ -697,6 +719,7 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     }
     return {
       sha: commit.id,
+      author: commit.author.username || commit.author.name || payload.sender.login,
       patchHash: apiFilesComplete ? commitPatchHash(details.files) : undefined,
       text: formatGitHubCommitMessage(payload, commit, analysis),
       mergeTreeSha: details.commit?.tree?.sha,
@@ -712,16 +735,21 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     wasDelivered: (sha, chatId) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId),
     wasTreeDelivered: (tree, chatId) => commitStore.wasTreeDelivered(payload.repository.full_name, tree, chatId),
     wasPatchDelivered: (hash, chatId) => commitStore.wasPatchDelivered(payload.repository.full_name, hash, chatId, payload.ref),
-    markDelivered: (sha, chatId, tree, hash) => commitStore.markCommitDelivered(payload.repository.full_name, sha, chatId, tree, hash, payload.ref),
+    markDelivered: (sha, chatId, tree, hash, messageId, author) => commitStore.markCommitDelivered(payload.repository.full_name, sha, chatId, tree, hash, payload.ref, messageId, author),
     send: (chatId, text) => bot.telegram.sendMessage(chatId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } }),
   });
   failures.forEach((error) => console.error("GitHub commit notification failed", error));
 }
 
 function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis): string {
-  const project = escapeHtml(payload.repository.full_name.split("/").at(-1) || payload.repository.full_name);
-  const author = escapeHtml(commit.author.username || commit.author.name || payload.sender.login);
-  const commitUrl = escapeHtml(`${payload.repository.html_url}/commit/${commit.id}`);
+  return renderCommitMessage(payload.repository.full_name, commit.author.username || commit.author.name || payload.sender.login,
+    `${payload.repository.html_url}/commit/${commit.id}`, analysis);
+}
+
+function renderCommitMessage(repository: string, name: string, url: string, analysis: GitHubCommitAnalysis): string {
+  const project = escapeHtml(repository.split("/").at(-1) || repository);
+  const author = escapeHtml(name);
+  const commitUrl = escapeHtml(url);
   return [
     `Проект: ${project}`,
     `Автор: ${author}`,
@@ -817,6 +845,7 @@ const githubCommitSummaryInstructions = [
   "Если исправлена проверка подписи токена или вход с известным паролем, выбирай fix, а не refactor: поведение авторизации изменилось.",
   "СТРОГО пиши только по-русски, даже если исходные данные написаны на английском. Молча переводи их смысл на русский.",
   "Английские слова допустимы только в названиях файлов, классов, функций и других технических идентификаторах; английских предложений быть не должно.",
+  "Одно короткое предложение до 180 символов. Назови действие и что конкретно изменилось. Пропусти документацию и сопутствующие тесты в описании кода. Не приписывай автору результат выкладки.",
   "Опиши конкретное изменение из diff одним предложением. Укажи, если изменение относится только к тестам, документации или настройкам.",
   "Не называй коммит выполненной задачей и не делай выводов о качестве, стабильности или результате для пользователей без прямого подтверждения в diff.",
   "Защита будущих логов и ошибок не удаляет уже сохранённые данные или старые логи. Не утверждай удаление записей из базы без операции удаления в diff.",
@@ -868,6 +897,7 @@ async function summarizeGitHubCommitWithGemini(
   attempt: number,
   supportPurpose?: CommitPurpose,
 ): Promise<GitHubCommitAnalysis> {
+  const advice = supportPurpose ? "" : commitStore.audit.advice(payload.repository.full_name);
   const scopeInstruction = hasIsolatedPractice(changeDetails.files)
     ? "Синтетическая практика ограничена изолированной QA-сборкой. Укажи это ограничение и выбери maintenance."
     : "";
@@ -880,7 +910,7 @@ async function summarizeGitHubCommitWithGemini(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: `${githubCommitSummaryInstructions}\n${scopeInstruction}\n${supportPurpose ? `Это коммит только с ${commitPurposeLabel(supportPurpose).toLowerCase()}. Опиши конкретно, что проверено или документировано по diff. Начни предложение с «${supportPurpose === "tests" ? "В тестах" : supportPurpose === "docs" ? "В документации" : "В тестах и документации"}». Не утверждай, что изменено поведение приложения.` : ""}\n${retryInstruction}\n\n${buildGitHubCommitSummaryInput(payload, commit, changeDetails, Boolean(supportPurpose))}` }] }],
+        contents: [{ parts: [{ text: `${githubCommitSummaryInstructions}\n${advice}\n${scopeInstruction}\n${supportPurpose ? `Это коммит только с ${commitPurposeLabel(supportPurpose).toLowerCase()}. Опиши конкретно, что проверено или документировано по diff. Начни предложение с «${supportPurpose === "tests" ? "В тестах" : supportPurpose === "docs" ? "В документации" : "В тестах и документации"}». Не утверждай, что изменено поведение приложения.` : ""}\n${retryInstruction}\n\n${buildGitHubCommitSummaryInput(payload, commit, changeDetails, Boolean(supportPurpose))}` }] }],
         generationConfig: {
           temperature: 0.1,
           // A commit digest does not need chain-of-thought. Without this, Flash can spend
@@ -955,7 +985,7 @@ async function getGitHubCommitDetails(repository: string, commitId: string): Pro
 
     const response = await fetch(
       `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/commits/${encodeURIComponent(commitId)}`,
-      { headers },
+      { headers, signal: AbortSignal.timeout(20000) },
     );
     if (!response.ok) {
       throw new Error(`GitHub returned HTTP ${response.status}`);
