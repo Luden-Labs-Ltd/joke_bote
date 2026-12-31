@@ -21,7 +21,7 @@ import { PlaneInvoices } from "./invoice-plane.js";
 import { handleAdmin } from "./admin.js";
 import { startGitHubHistory } from "./github-history.js";
 import { classifyCommitFiles, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isCommentOnlyCommit, isEmptyCommitDiff, summarizeUnverifiedDiff, type CommitKind } from "./commit-kind.js";
-import { commitPurposeLabel, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, shouldNotifyCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
+import { commitPurposeLabel, hasIsolatedPractice, isGroundedCommitAnalysis, isGroundedSupportSummary, normalizeCommitDeliveryPurpose, normalizeFixPurpose, normalizeInfrastructurePurpose, normalizeQaPurpose, parseCommitPurpose, shouldNotifyCommitPurpose, supportOnlyPurpose, type CommitPurpose } from "./commit-purpose.js";
 
 dotenv.config();
 initSentry();
@@ -737,7 +737,7 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
     try {
       for (let attempt = 1; attempt <= 2; attempt += 1) {
         const analysis = await summarizeGitHubCommitWithGemini(payload, commit, changeDetails, attempt, purpose);
-        if (isCompleteRussianCommitSummary(analysis.summary) && isGroundedSupportSummary(analysis.summary, purpose)) {
+        if (isCompleteRussianCommitSummary(analysis.summary) && isGroundedSupportSummary(analysis.summary, purpose, changeDetails.files)) {
           return { purpose, summary: limitGitHubCommitSummary(analysis.summary) };
         }
       }
@@ -766,10 +766,9 @@ async function summarizeGitHubCommit(payload: GitHubPushPayload, commit: GitHubC
         return limitGitHubCommitAnalysis(analysis);
       }
 
-      console.warn("GitHub commit summary was incomplete; retrying", {
+      console.warn("GitHub commit summary was incomplete or unsupported; retrying", {
         commitId: commit.id,
         attempt,
-        analysis,
       });
     }
 
@@ -801,8 +800,7 @@ const githubCommitSummaryInstructions = [
   "Ты определяешь назначение конкретного коммита по diff и пишешь одно короткое предложение для команды.",
   "Выбери purpose: feature — добавлено новое поведение или возможность для пользователя; fix — исправлено существовавшее неверное поведение; refactor — перестроен код без изменения поведения; performance — улучшена скорость или расход ресурсов; maintenance — изменены настройки, сборка или внутренняя инфраструктура; unknown — diff не позволяет уверенно выбрать один тип.",
   "Оцени реальное изменение, а не сообщение коммита. Документация и тесты рядом с кодом не превращают новую возможность в рефакторинг.",
-  "Изменения только в логике QA-стенда, тестах и настройках не являются новой продуктовой возможностью; опиши их как техническое изменение.",
-  "Синтетическая практика, доступная только в изолированной QA-сборке, не является новой продуктовой возможностью: обязательно укажи QA-стенд и выбери maintenance.",
+  "Описывай изменение кода без предположений об окружении или выкладке. Наличие тестов и примеров настроек не указывает, где работает код.",
   "Изменение условий учёта трафика или расписания оповещений меняет поведение и не является рефакторингом.",
   "Не выбирай feature только потому, что добавлены строки. Если в diff есть несколько независимых изменений разных типов, выбери unknown.",
   "Если код устраняет ошибочную классификацию или недостоверное описание коммитов, это исправление ошибки, даже если добавлена новая функция проверки.",
@@ -863,8 +861,11 @@ async function summarizeGitHubCommitWithGemini(
   attempt: number,
   supportPurpose?: CommitPurpose,
 ): Promise<GitHubCommitAnalysis> {
+  const scopeInstruction = hasIsolatedPractice(changeDetails.files)
+    ? "Синтетическая практика ограничена изолированной QA-сборкой. Укажи это ограничение и выбери maintenance."
+    : "";
   const retryInstruction = attempt > 1
-    ? "Предыдущий ответ был оборван. Верни только одно короткое законченное предложение."
+    ? "Опиши только проверяемое изменение одним законченным предложением без упоминания окружения и выкладки."
     : "";
   const response = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(githubCommitModel)}:generateContent?key=${encodeURIComponent(geminiApiKey!)}`,
@@ -872,7 +873,7 @@ async function summarizeGitHubCommitWithGemini(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: `${githubCommitSummaryInstructions}\n${supportPurpose ? `Это коммит только с ${commitPurposeLabel(supportPurpose).toLowerCase()}. Опиши конкретно, что проверено или документировано по diff. Начни предложение с «${supportPurpose === "tests" ? "В тестах" : supportPurpose === "docs" ? "В документации" : "В тестах и документации"}». Не утверждай, что изменено поведение приложения.` : ""}\n${retryInstruction}\n\n${buildGitHubCommitSummaryInput(payload, commit, changeDetails, Boolean(supportPurpose))}` }] }],
+        contents: [{ parts: [{ text: `${githubCommitSummaryInstructions}\n${scopeInstruction}\n${supportPurpose ? `Это коммит только с ${commitPurposeLabel(supportPurpose).toLowerCase()}. Опиши конкретно, что проверено или документировано по diff. Начни предложение с «${supportPurpose === "tests" ? "В тестах" : supportPurpose === "docs" ? "В документации" : "В тестах и документации"}». Не утверждай, что изменено поведение приложения.` : ""}\n${retryInstruction}\n\n${buildGitHubCommitSummaryInput(payload, commit, changeDetails, Boolean(supportPurpose))}` }] }],
         generationConfig: {
           temperature: 0.1,
           // A commit digest does not need chain-of-thought. Without this, Flash can spend

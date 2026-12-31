@@ -334,3 +334,41 @@ test("author insight excludes the new support-only summaries", async () => {
   const result = await generateAuthorInsight("Alice", activity, "unused", "unused");
   assert.deepEqual(result.evidence, []);
 });
+
+test("rejects an invented environment for a first-task validator change with tests and documentation", () => {
+  const files = [
+    { filename: "apps/api/.env.example", patch: "+OPENAI_FIRST_TASK_VALIDATOR_MODEL=gpt-6.3-astra" },
+    { filename: "apps/api/src/assistant/assistant-chat-response.service.ts", patch: "+const reasoningEffort = 'low';" },
+    { filename: "apps/api/src/assistant/assistant-first-task-bounded.spec.ts", patch: "+expect(model).toBe('gpt-6.3-astra');" },
+    { filename: "docs/FIRST_TASK_RELIABILITY.md", patch: "+The reviewer uses low reasoning." },
+  ];
+  const summary = "Добавлена поддержка модели gpt-6.3-astra для валидации первой задачи";
+  const grounded = (suffix, extra = []) => isGroundedCommitAnalysis({ purpose: "maintenance", summary: summary + suffix + "." }, [...files, ...extra]);
+  assert.equal(grounded(""), true);
+  for (const suffix of [" на QA-стенде", " в QA‑сборке", " для QA", " на тестовом стенде", " в тестовом окружении", " на GeoStand"]) {
+    assert.equal(grounded(suffix), false, suffix);
+  }
+  assert.equal(grounded(" на QA-стенде", [
+    { filename: "scripts/qa/check.cjs", patch: "+runChecks()" },
+    { filename: "docs/qa.md", patch: "+Deploy to QA" },
+    { filename: "src/config.ts", patch: " if (env === 'qa')\n+  validate();" },
+  ]), false);
+  assert.equal(isGroundedSupportSummary("В тестах проверена валидация на QA-стенде.", "tests"), false);
+  assert.equal(isGroundedSupportSummary("В тестах проверена валидация задания.", "tests"), true);
+  assert.equal(isGroundedSupportSummary("QA-проверки и документация уточняют условия входа.", "tests_docs"), true);
+  assert.equal(grounded(" на QA-стенде", [{ filename: ".env.qa.example", patch: "+DEMO=true" }]), false);
+  assert.equal(formatQaRuntimeDiff([{ filename: "scripts/qa/check.cjs", patch: "+runChecks()" }]), "");
+});
+
+test("retains verified QA runtime changes and isolated practice without treating tests as deployments", () => {
+  const analysis = { purpose: "maintenance", summary: "На QA-стенде изменена выдача демонстрационных материалов." };
+  assert.equal(isGroundedCommitAnalysis(analysis, [{ filename: "apps/backend/qa/fixtures.cjs", patch: "+serveFilm();" }]), true);
+  assert.equal(isGroundedCommitAnalysis(analysis, [{ filename: "apps/backend/qa/fixtures.test.cjs", patch: "+test('demo');" }]), false);
+  assert.equal(isGroundedCommitAnalysis(analysis, [{ filename: "deploy/.env.qa", patch: "+DEMO=true" }]), true);
+  const practice = [
+    { filename: "src/suggestion-practice.ts", patch: "+saveSyntheticVersion()" },
+    { filename: "docs/features/synthetic-suggestions.md", patch: "+In the isolated QA build, sign in" },
+  ];
+  assert.equal(isGroundedCommitAnalysis(analysis, practice), true);
+  assert.equal(isGroundedCommitAnalysis(analysis, [practice[0], { ...practice[1], patch: "-In the isolated QA build, sign in" }]), false);
+});

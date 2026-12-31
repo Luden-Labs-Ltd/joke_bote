@@ -1,4 +1,4 @@
-import { fileKind, type CommitKind } from "./commit-kind.js";
+import { fileKind, isQaRuntimeFile, type CommitKind } from "./commit-kind.js";
 
 export type CommitPurpose = "feature" | "fix" | "refactor" | "performance" | "maintenance" | "tests" | "docs" | "tests_docs" | "unknown";
 
@@ -31,13 +31,29 @@ export function supportOnlyPurpose(files: { filename: string }[] | undefined, ki
   return "tests_docs";
 }
 
-export function isGroundedSupportSummary(summary: string, purpose: CommitPurpose): boolean {
+type CommitFiles = { filename: string; patch?: string }[] | undefined;
+
+export function hasIsolatedPractice(files: CommitFiles): boolean {
+  return Boolean(files?.some((file) => file.filename === "docs/features/synthetic-suggestions.md"
+    && /^\+(?!\+\+).*isolated QA build/im.test(file.patch ?? ""))
+    && files.some((file) => fileKind(file.filename) === "code" && file.filename.includes("suggestion-practice") && file.patch));
+}
+
+function hasGroundedEnvironment(summary: string, files: CommitFiles): boolean {
+  const mentionsQa = /\bqa\b(?![-‑ ](?:проверк|тест|сценари|скрипт))|(?:тестов|изолированн)[а-яё]*\s+(?:стенд|окружени|сборк|сред[аеуы])|(?:geo|гео)[\s-]?(?:stand|стенд)/i.test(summary);
+  if (!mentionsQa) return true;
+  return hasIsolatedPractice(files) || Boolean(files?.some((file) => isQaRuntimeFile(file)
+    || (fileKind(file.filename) === "code" && file.patch
+      && /(?:^|\/)(?:\.env\.qa|(?:docker-)?compose\.qa\.ya?ml|qa\.env)$/i.test(file.filename))));
+}
+
+export function isGroundedSupportSummary(summary: string, purpose: CommitPurpose, files?: CommitFiles): boolean {
   const supportScope = purpose === "tests"
     ? /^(?:В тестах|Тесты|Проверки|Тестовые)/i
     : purpose === "docs"
       ? /^(?:В документации|Документация|Документированы)/i
       : /^(?:В тестах и документации|Тесты и документация|QA-проверки и документация)/i;
-  return supportScope.test(summary)
+  return supportScope.test(summary) && hasGroundedEnvironment(summary, files)
     && !/(?:добавлен[аоы]?|реализован[аоы]?|внедрен[аоы]?)\s+(?:нов[а-яё]*\s+)?(?:возможност|функци|функциональност)/i.test(summary);
 }
 
@@ -59,9 +75,7 @@ export function normalizeInfrastructurePurpose<T extends { purpose: CommitPurpos
 
 export function normalizeQaPurpose<T extends { purpose: CommitPurpose; summary: string }>(analysis: T, files: { filename: string; patch?: string }[] | undefined): T {
   if (analysis.purpose !== "feature" || !/синтетическ[а-яё]*\s+предложен|предложен[а-яё]*\s+синтетическ/i.test(analysis.summary)) return analysis;
-  const qaDocument = files?.some((file) => file.filename === "docs/features/synthetic-suggestions.md" && /isolated QA build/i.test(file.patch ?? ""));
-  const practiceCode = files?.some((file) => fileKind(file.filename) === "code" && file.filename.includes("suggestion-practice"));
-  if (!qaDocument || !practiceCode) return analysis;
+  if (!hasIsolatedPractice(files)) return analysis;
   const summary = /\bQA\b|стенд/i.test(analysis.summary)
     ? analysis.summary
     : `В изолированном QA-стенде ${analysis.summary.replace(/^./, (letter) => letter.toLocaleLowerCase("ru"))}`;
@@ -99,6 +113,7 @@ export function normalizeCommitDeliveryPurpose<T extends { purpose: CommitPurpos
 }
 
 export function isGroundedCommitAnalysis(analysis: { purpose: CommitPurpose; summary: string }, files: { filename: string; patch?: string }[] | undefined): boolean {
+  if (!hasGroundedEnvironment(analysis.summary, files)) return false;
   // A guard that rejects incorrect commit analysis fixes an existing reporting
   // defect; adding a helper function does not make it a product feature.
   if (analysis.purpose === "feature" && /проверк[а-яё]*[^.!?]{0,100}анализ[а-яё]*\s+коммит/i.test(analysis.summary)) {

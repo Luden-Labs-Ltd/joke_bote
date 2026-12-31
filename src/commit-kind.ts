@@ -63,11 +63,17 @@ export function hasUnavailableSupportDiff(files: { filename: string; patch?: str
     && !/\.(?:avif|gif|jpe?g|png|webp|ico|mp3|m4a|ogg|wav|mp4|webm|woff2?|ttf|otf)$/i.test(file.filename));
 }
 
+export function isQaRuntimeFile(file: { filename: string; patch?: string }): boolean {
+  const path = file.filename.toLowerCase();
+  return /(^|\/)qa\/.*\.[cm]?[jt]sx?$/.test(path)
+    && !/(^|\/)(scripts|tests?|e2e|__tests__|__mocks__)\//.test(path)
+    && !/(^|[._-])(test|spec)([._-]|$)/.test(path.split("/").at(-1) ?? "")
+    && Boolean(file.patch);
+}
+
 export function formatQaRuntimeDiff(files: { filename: string; patch?: string }[] | undefined): string {
   const full = (files ?? [])
-    .filter((file) => /(^|\/)qa\/.*\.[cm]?[jt]sx?$/.test(file.filename.toLowerCase())
-      && !/(^|[._-])(test|spec)([._-]|$)/.test(file.filename.toLowerCase().split("/").at(-1) ?? "")
-      && file.patch)
+    .filter(isQaRuntimeFile)
     .map((file) => `Файл: ${file.filename}\n${file.patch!.split("\n").filter((line) => !line.startsWith(" ")).join("\n")}`)
     .join("\n\n");
   return full.length <= 8_000 ? full : `${full.slice(0, 7_950)}\n[Остальной diff QA-стенда не передан]`;
