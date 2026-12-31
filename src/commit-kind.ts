@@ -14,13 +14,14 @@ export function isEmptyCommitDiff(details: { stats?: { additions: number; deleti
 export function fileKind(filename: string): FileKind {
   const path = filename.toLowerCase();
   const name = path.split("/").at(-1) ?? "";
-  if (/(^|\/)(__tests__|__mocks__|tests?|e2e|integration|stories|fixtures|screenshots|qa)(\/|$)/.test(path)
-    || /^scripts\/verify\.(?:[cm]?js|tsx?)$/.test(path)
+  if (/(^|\/)(__tests__|__mocks__|tests?|e2e|integration|stories|fixtures|screenshots|qa|\.maestro|\.husky)(\/|$)/.test(path)
+    || /^(?:scripts\/(?:local-regression|hooks)|\.github\/(?:scripts|workflows))\//.test(path)
+    || /^scripts\/(?:verify|pre-push|check-task-overlap)\.(?:[cm]?js|tsx?)$/.test(path)
     || /^playwright(?:\.[^/]+)?\.config\.[cm]?[jt]s$/.test(name)
     || /(^|[._-])(test|spec|stories|story|fixture)([._-]|$)/.test(name)) return "tests";
   if (/(^|\/)(docs?|documentation)(\/|$)/.test(path)
     || /\.(md|mdx|rst|adoc|txt)$/.test(name)
-    || /^(readme|changelog|license|contributing)(\.|$)/.test(name)) return "docs";
+    || /^(readme|changelog|license|contributing|agents|claude)(\.|$)/.test(name)) return "docs";
   return "code";
 }
 

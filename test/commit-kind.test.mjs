@@ -1,6 +1,50 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { classifyCommitFiles, commitKindLabel, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isCommentOnlyCommit, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+import { classifyCommitFiles, commitKindLabel, fileKind, filesFromWebhook, formatCodeDiff, formatQaRuntimeDiff, formatSupportDiff, hasUnavailableCodeDiff, hasUnavailableSupportDiff, isCommentOnlyCommit, isEmptyCommitDiff, summarizeUnverifiedDiff } from "../dist/commit-kind.js";
+
+test("Maestro device flows are tests even when their YAML files are outside a test directory", () => {
+  const files = [
+    { filename: "apps/mobile/.maestro/device/entry.yaml" },
+    { filename: "apps/mobile/.maestro/smoke-login.yaml" },
+  ];
+  assert.equal(fileKind(files[0].filename), "tests");
+  assert.equal(fileKind(files[1].filename), "tests");
+  assert.equal(classifyCommitFiles(files), "tests_docs");
+  assert.equal(shouldNotifyCommitPurpose(supportOnlyPurpose(files, classifyCommitFiles(files))), false);
+  assert.equal(classifyCommitFiles([...files, { filename: "apps/mobile/src/login.tsx" }]), "mixed");
+});
+
+test("developer validation scripts and guidance do not become product changes", () => {
+  const bgu = [
+    { filename: "scripts/local-regression/bgu-83-video.cjs" },
+    { filename: "scripts/local-regression/bgu-83-pilot.test.cjs" },
+    { filename: "scripts/verify.mjs" },
+    { filename: "docs/development/validation.md" },
+  ];
+  const workflow = [
+    { filename: "AGENTS.md" },
+    { filename: "scripts/check-task-overlap.mjs" },
+    { filename: "scripts/pre-push.mjs" },
+    { filename: "skills/finish-task/SKILL.md" },
+  ];
+  const qma = [
+    { filename: ".husky/pre-push" },
+    { filename: ".husky/test-pre-push.sh" },
+    { filename: "CLAUDE.md" },
+    { filename: "docs/decisions.md" },
+  ];
+  const qmaCi = [
+    { filename: ".github/CI.md" },
+    { filename: ".github/scripts/local-ci.mjs" },
+    { filename: ".husky/pre-push" },
+    { filename: "CLAUDE.md" },
+  ];
+  for (const files of [bgu, workflow, qma, qmaCi]) {
+    assert.equal(classifyCommitFiles(files), "tests_docs");
+    assert.equal(shouldNotifyCommitPurpose(supportOnlyPurpose(files, classifyCommitFiles(files))), false);
+  }
+  assert.equal(classifyCommitFiles([...bgu, { filename: "apps/mobile/src/login.tsx" }]), "mixed");
+});
 
 test("a code comment correction is not a product change", () => {
   const comment = { filename: "apps/mobile/src/pages/journey/model/work.ts", status: "modified", patch: "@@ -29,7 +29,7 @@\n-/** The server sorts codes as text. */\n+/** The server now orders lessons by number. */\n const place = () => lessonNumber()" };
