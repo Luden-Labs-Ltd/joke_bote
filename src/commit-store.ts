@@ -97,6 +97,11 @@ export class CommitStore {
     if (!(this.db.pragma("table_info(commit_deliveries)") as { name: string }[]).some((column) => column.name === "delivered_at")) {
       this.db.exec("ALTER TABLE commit_deliveries ADD COLUMN delivered_at TEXT");
     }
+    const columns = this.db.pragma("table_info(commit_deliveries)") as { name: string }[];
+    for (const column of ["patch_hash", "source_ref"]) {
+      if (!columns.some(item => item.name === column)) this.db.exec("ALTER TABLE commit_deliveries ADD COLUMN " + column + " TEXT");
+    }
+    this.db.exec("CREATE INDEX IF NOT EXISTS commit_deliveries_patch ON commit_deliveries(repository, chat_id, patch_hash, delivered_at) WHERE patch_hash IS NOT NULL");
     this.db.exec("CREATE INDEX IF NOT EXISTS commit_deliveries_tree ON commit_deliveries(repository, chat_id, tree_sha)");
     if (!(this.db.pragma("table_info(monthly_author_insights)") as { name: string }[]).some((column) => column.name === "stats_version")) {
       this.db.exec("ALTER TABLE monthly_author_insights ADD COLUMN stats_version INTEGER NOT NULL DEFAULT 0");
@@ -272,8 +277,18 @@ export class CommitStore {
     this.db.prepare("UPDATE commits SET summary = ?, purpose = ? WHERE repository = ? AND sha = ?").run(summary, purpose, repository, sha);
   }
 
-  markCommitDelivered(repository: string, sha: string, chatId: number, treeSha?: string): void {
-    this.db.prepare("INSERT INTO commit_deliveries(repository, sha, chat_id, tree_sha, delivered_at) VALUES (?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now')) ON CONFLICT(repository, sha, chat_id) DO UPDATE SET tree_sha = COALESCE(excluded.tree_sha, tree_sha)").run(repository, sha, chatId, treeSha ?? null);
+  markCommitDelivered(repository: string, sha: string, chatId: number, treeSha?: string, patchHash?: string, ref?: string): void {
+    this.db.prepare(`INSERT INTO commit_deliveries(repository, sha, chat_id, tree_sha, patch_hash, source_ref, delivered_at)
+      VALUES (?, ?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+      ON CONFLICT(repository, sha, chat_id) DO UPDATE SET tree_sha = COALESCE(excluded.tree_sha, tree_sha)`)
+      .run(repository, sha, chatId, treeSha ?? null, patchHash ?? null, ref ?? null);
+  }
+
+  wasPatchDelivered(repository: string, hash: string, chatId: number, ref?: string): boolean {
+    if (!ref?.startsWith("refs/heads/")) return false;
+    return Boolean(this.db.prepare(`SELECT 1 FROM commit_deliveries
+      WHERE repository = ? AND chat_id = ? AND patch_hash = ? AND source_ref GLOB 'refs/heads/*' AND source_ref <> ?
+      AND delivered_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-1 day') LIMIT 1`).get(repository, chatId, hash, ref));
   }
 
   wasCommitDelivered(repository: string, sha: string, chatId: number): boolean {

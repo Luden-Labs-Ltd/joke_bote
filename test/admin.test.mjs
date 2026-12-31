@@ -96,6 +96,15 @@ test("tree receipts remain usable after migrating a legacy delivery table", () =
     store.markCommitDelivered("org/app", "a".repeat(40), 42, "same-tree");
     assert.equal(store.wasTreeDelivered("org/app", "same-tree", 42), true);
     assert.equal(store.wasTreeDelivered("org/app", "other-tree", 42), false);
+    store.markCommitDelivered("org/app", "b".repeat(40), 42, "dev-tree", "patch", "refs/heads/dev");
+    const reopened = new CommitStore(path);
+    assert.equal(reopened.wasPatchDelivered("org/app", "patch", 42, "refs/heads/main"), true);
+    assert.equal(reopened.wasPatchDelivered("org/app", "patch", 42, "refs/heads/dev"), false);
+    assert.equal(reopened.wasPatchDelivered("org/app", "patch", 42, "refs/tags/v1"), false);
+    const db = new Database(path);
+    db.exec("UPDATE commit_deliveries SET delivered_at = '2000-01-01T00:00:00Z' WHERE patch_hash = 'patch'");
+    db.close();
+    assert.equal(reopened.wasPatchDelivered("org/app", "patch", 42, "refs/heads/main"), false);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { deliverGitHubCommitMessages, isPreviouslyDeliveredPullRequestMerge } from "../dist/github-duplicates.js";
+import { CommitStore } from "../dist/commit-store.js";
+import { commitPatchHash, deliverGitHubCommitMessages, isPreviouslyDeliveredPullRequestMerge } from "../dist/github-duplicates.js";
 
 test("delivers source before checking its merge in the same push", async () => {
   const delivered = new Set();
@@ -103,4 +104,46 @@ test("suppresses a merge when every source-side commit was delivered and PR meta
   };
   assert.equal(await isPreviouslyDeliveredPullRequestMerge(base), true);
   assert.equal(await isPreviouslyDeliveredPullRequestMerge({ ...base, wasDelivered: (sha) => sha === "source" }), false);
+});
+
+
+const file = (filename, value) => ({ filename, status: "modified", additions: 1, deletions: 1,
+  patch: "@@ -7,2 +7,2 @@ function review()\n context\n-old\n+" + value });
+
+test("matches complete patches independent of order and line offsets, never by title or partial content", () => {
+  const a = file("api.ts", "first"), b = file("test.ts", "second");
+  const hash = commitPatchHash([a,b]);
+  assert.ok(hash);
+  assert.equal(commitPatchHash([b,{...a, patch:a.patch.replaceAll("7,2","9,2")}]), hash);
+  for (const delta of [{filename:"other.ts"}, {patch:a.patch+"!"}, {status:"added"}, {patch:a.patch.replace("context","different")}]) {
+    assert.notEqual(commitPatchHash([{...a,...delta},b]), hash);
+  }
+  for (const files of [[], [a,{filename:"asset.png"}], [{...a, additions:2}], Array(300).fill(a)]) {
+    assert.equal(commitPatchHash(files), undefined);
+  }
+});
+
+test("parallel promotions notify once per repo and chat, only after successful delivery", async () => {
+  const db = new CommitStore(":memory:");
+  const sent = [];
+  function push(branch, sha, { repo="app", chat=1, value="first", fail=false }={}) {
+    const ref="refs/heads/"+branch;
+    return deliverGitHubCommitMessages({
+      repository:repo, ref, chatIds:[chat],
+      messages:[{sha,text:"same summary",patchHash:commitPatchHash([file("app.ts",value)]),mergeTreeSha:"tree-"+sha}],
+      wasDelivered:(s,id)=>db.wasCommitDelivered(repo,s,id),
+      wasTreeDelivered:(tree,id)=>db.wasTreeDelivered(repo,tree,id),
+      wasPatchDelivered:(hash,id)=>db.wasPatchDelivered(repo,hash,id,ref),
+      markDelivered:(s,id,tree,hash)=>db.markCommitDelivered(repo,s,id,tree,hash,ref),
+      send:async()=>{await new Promise(resolve=>setImmediate(resolve)); if(fail)throw Error("offline"); sent.push(sha);},
+    });
+  }
+  assert.equal((await push("dev","failed",{fail:true})).length,1);
+  await Promise.all([push("dev","a"), push("main","b")]);
+  assert.deepEqual(sent,["a"]);
+  await push("main","c",{value:"different"});
+  await push("main","d",{chat:2});
+  await push("main","e",{repo:"other"});
+  await push("dev","f");
+  assert.deepEqual(sent,["a","c","d","e","f"]);
 });

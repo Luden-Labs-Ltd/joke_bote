@@ -7,7 +7,7 @@ import dotenv from "dotenv";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { allowRequest } from "./api-guard.js";
-import { deliverGitHubCommitMessages } from "./github-duplicates.js";
+import { commitPatchHash, deliverGitHubCommitMessages } from "./github-duplicates.js";
 import { createServer } from "node:http";
 import type { IncomingMessage } from "node:http";
 import { dirname } from "node:path";
@@ -695,7 +695,13 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
       });
       return null;
     }
-    return { sha: commit.id, text: formatGitHubCommitMessage(payload, commit, analysis), mergeTreeSha: details.commit?.tree?.sha, parentShas: details.parents?.map((parent) => parent.sha) };
+    return {
+      sha: commit.id,
+      patchHash: apiFilesComplete ? commitPatchHash(details.files) : undefined,
+      text: formatGitHubCommitMessage(payload, commit, analysis),
+      mergeTreeSha: details.commit?.tree?.sha,
+      parentShas: details.parents?.map((parent) => parent.sha),
+    };
   }));
   const failures = await deliverGitHubCommitMessages({
     repository: payload.repository.full_name,
@@ -705,7 +711,8 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     messages: messages.filter((item): item is NonNullable<typeof item> => item !== null),
     wasDelivered: (sha, chatId) => commitStore.wasCommitDelivered(payload.repository.full_name, sha, chatId),
     wasTreeDelivered: (tree, chatId) => commitStore.wasTreeDelivered(payload.repository.full_name, tree, chatId),
-    markDelivered: (sha, chatId, tree) => commitStore.markCommitDelivered(payload.repository.full_name, sha, chatId, tree),
+    wasPatchDelivered: (hash, chatId) => commitStore.wasPatchDelivered(payload.repository.full_name, hash, chatId, payload.ref),
+    markDelivered: (sha, chatId, tree, hash) => commitStore.markCommitDelivered(payload.repository.full_name, sha, chatId, tree, hash, payload.ref),
     send: (chatId, text) => bot.telegram.sendMessage(chatId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } }),
   });
   failures.forEach((error) => console.error("GitHub commit notification failed", error));
@@ -2133,6 +2140,9 @@ type GitHubCommitDetails = {
 };
 
 type GitHubCommitFile = {
+  previous_filename?: string;
+  additions?: number;
+  deletions?: number;
   filename: string;
   status?: string;
   patch?: string;

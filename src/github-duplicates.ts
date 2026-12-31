@@ -1,3 +1,38 @@
+import { createHash } from "node:crypto";
+
+type PatchFile = {
+  filename: string; previous_filename?: string; status?: string;
+  patch?: string; additions?: number; deletions?: number;
+};
+
+// Keep context and whitespace to distinguish similar edits in different code.
+export function commitPatchHash(files?: PatchFile[]): string | undefined {
+  if (!files?.length || files.length >= 300) return undefined;
+  const patches: string[] = [];
+  for (const file of files) {
+    if (!file.patch || !file.status || !file.patch.startsWith("@@ ")) return undefined;
+    const lines = file.patch.split("\n");
+    if (lines.filter(line => line.startsWith("+")).length !== file.additions ||
+        lines.filter(line => line.startsWith("-")).length !== file.deletions) return undefined;
+    const patch = file.patch.replace(/^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@/gm, "@@");
+    patches.push(JSON.stringify([file.filename, file.previous_filename, file.status, patch]));
+  }
+  return createHash("sha256").update(JSON.stringify(patches.sort())).digest("hex");
+}
+
+// Webhooks can overlap while Telegram is responding. Serialize each destination
+// within this single-instance bot so the next push sees the confirmed delivery.
+const deliveries = new Map<string, Promise<void>>();
+async function inDeliveryOrder(key: string, run: () => Promise<void>): Promise<void> {
+  const current = (deliveries.get(key) ?? Promise.resolve()).then(run, run);
+  deliveries.set(key, current);
+  try {
+    await current;
+  } finally {
+    if (deliveries.get(key) === current) deliveries.delete(key);
+  }
+}
+
 export async function isPreviouslyDeliveredPullRequestMerge(input: {
   repository: string;
   ref?: string;
@@ -76,20 +111,22 @@ export async function deliverGitHubCommitMessages(input: {
   ref?: string;
   token?: string;
   chatIds: number[];
-  messages: { sha: string; text: string; mergeTreeSha?: string; parentShas?: string[] }[];
+  messages: { sha: string; text: string; patchHash?: string; mergeTreeSha?: string; parentShas?: string[] }[];
   wasDelivered: (sha: string, chatId: number) => boolean;
   wasTreeDelivered: (treeSha: string, chatId: number) => boolean;
-  markDelivered: (sha: string, chatId: number, treeSha?: string) => void;
+  wasPatchDelivered: (hash: string, chatId: number) => boolean;
+  markDelivered: (sha: string, chatId: number, treeSha?: string, patchHash?: string) => void;
   send: (chatId: number, text: string) => Promise<unknown>;
   fetchImpl?: typeof fetch;
 }): Promise<unknown[]> {
   const failures: unknown[] = [];
-  await Promise.all(input.chatIds.map(async (chatId) => {
+  await Promise.all(input.chatIds.map((chatId) => inDeliveryOrder(JSON.stringify([input.repository, chatId]), async () => {
     // Delivery order matters: a merge in this push must see its source commits
     // marked as delivered before duplicate detection runs.
     for (const item of input.messages) {
       try {
         if (input.wasDelivered(item.sha, chatId)) continue;
+        if (item.patchHash && input.wasPatchDelivered(item.patchHash, chatId)) continue;
         const skip = await isPreviouslyDeliveredPullRequestMerge({
           repository: input.repository,
           ref: input.ref,
@@ -103,11 +140,11 @@ export async function deliverGitHubCommitMessages(input: {
         });
         if (skip) continue;
         await input.send(chatId, item.text);
-        input.markDelivered(item.sha, chatId, item.mergeTreeSha);
+        input.markDelivered(item.sha, chatId, item.mergeTreeSha, item.patchHash);
       } catch (error) {
         failures.push(error);
       }
     }
-  }));
+  })));
   return failures;
 }
