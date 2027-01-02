@@ -1,7 +1,8 @@
+import { invoiceCss, payrollInvoice } from "./payroll-invoice.js";
 import { NameError } from "./author-names.js";
 import { authorNameForm } from "./author-name-view.js";
 import { PayrollConflictError, PayrollNotFoundError, PayrollValidationError } from "./payroll.js";
-import { payrollCss, payrollInvoice, payrollJs, payrollView } from "./payroll-view.js";
+import { payrollCss, payrollJs, payrollView } from "./payroll-view.js";
 import { costView } from "./cost-view.js";
 import type { Invoices } from "./invoices.js";
 import { invoiceView } from "./invoice-view.js";
@@ -199,7 +200,7 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
     if (url.searchParams.get("month") !== month) { response.writeHead(400).end(); return true; }
     const rows = store.payroll.list(month).filter(row => row.net && (id === null || String(row.id) === id));
     if (!rows.length) { response.writeHead(404).end(); return true; }
-    sendHtml(response, page(`Invoice ${month}`, payrollInvoice(rows, month, escapeHtml), true, csrf));
+    sendHtml(response, page(`Invoice ${month}`, payrollInvoice(rows, month, escapeHtml, id !== null), true, csrf));
     return true;
   }
   if (url.pathname === "/admin/costs" && request.method === "GET" && config.invoices) {
@@ -419,7 +420,7 @@ function loginPage(error: boolean): string {
 }
 
 function page(title: string, content: string, authenticated: boolean, csrf = ""): string {
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Manager Bot</title><style>${css}${payrollCss}${mobileHeaderCss}${dashboardCss}${polishCss}${interactionCss}${responsiveFilterCss}${activityCss}${profileDetailCss}${monthCss}</style></head><body>
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Manager Bot</title><style>${css}${payrollCss}${mobileHeaderCss}${dashboardCss}${polishCss}${interactionCss}${responsiveFilterCss}${activityCss}${profileDetailCss}${monthCss}${invoiceCss}</style></head><body>
     ${authenticated ? `<header><a class="brand" href="/admin">Manager Bot</a><nav><a href="/admin">Обзор</a><a href="/admin/people">Сотрудники</a><a href="/admin/payroll">Зарплаты</a><a href="/admin/projects">Проекты</a><a href="/admin/invoices">Инвойсы</a><a href="/admin/costs">Расходы</a><a href="/admin/commits">Коммиты</a><a href="/admin/import">Загрузка</a></nav><form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="quiet" data-loading-label="Выходим…">Выйти</button></form></header>` : ""}
     <main>${content}</main><script>${interactionJs}</script></body></html>`;
 }

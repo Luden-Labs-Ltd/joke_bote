@@ -69,24 +69,6 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
   }).join("")}</section>`;
 }
 
-export function payrollInvoice(rows: PayrollRow[], month: string, escape: Escape) {
-  const net = total(rows);
-  const due = gross(net);
-  const field = (label: string, value = "") => `<div><small>${label}</small><div class="bill-field" role="textbox" aria-label="${label}" contenteditable="plaintext-only">${value}</div></div>`;
-  return `<div class="bill-tools"><a href="/admin/payroll?month=${month}">← Зарплаты</a>
-    <p>Заполните реквизиты прямо в инвойсе. Они действуют до обновления страницы. Для PDF выберите «Сохранить как PDF» и отключите колонтитулы.</p>
-    <button type="button" id="print-bill">Печать / PDF</button></div>
-    <section class="bill" lang="en"><h1>Invoice</h1>
-    <div class="bill-grid">${field("Invoice number", month + (rows.length === 1 ? "-" + rows[0].id : "-team"))}
-    ${field("Issue date", new Date(Date.now() + 10800000).toISOString().slice(0, 10))}
-    ${field("From")}${field("Bill to")}</div>
-    <h2>Services · ${month}</h2>
-    ${rows.map(row => `<div class="stat-line"><span>${escape(row.name)}${row.role ? " · " + escape(row.role) : ""}<br><small>${row.mode === "hourly" ? decimal(row.hours) + " h × " + money(row.rate) + " USD/h" : "Monthly fee"}</small></span><strong>${money(row.net)} USD</strong></div>`).join("")}
-    <div class="stat-line">Fee coverage (10% of total)<strong>${money(due - net)} USD</strong></div>
-    <div class="stat-line"><b>Total due</b><strong>${money(due)} USD</strong></div>
-    ${field("Payment details")}</section>`;
-}
-
 export const payrollJs = `
 document.getElementById('print-bill')?.addEventListener('click', () => window.print());
 document.querySelectorAll('.pay-edit').forEach(form => {
@@ -110,11 +92,5 @@ export const payrollCss = `
 .pay-row summary{cursor:pointer}.pay-row summary small{margin:0 12px}.pay-row summary b{float:right}
 .pay-row summary:after{content:"";display:block;clear:both}.pay-row form,.pay-row>a{margin-top:14px}
 .pay-row>a{display:block;text-align:right}.pay-row label,.pay-row input{max-width:100%;min-width:0}
-.bill-tools{margin-bottom:20px}.bill{max-width:820px;margin:auto;overflow-wrap:anywhere}
-.bill-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:28px}
-.bill-field{white-space:pre-wrap;min-height:44px;border:1px solid #94a3b888;border-radius:6px;padding:10px;margin:6px 0}
-.bill .stat-line{break-inside:avoid;margin-bottom:12px}.bill strong{white-space:nowrap}
-@media(max-width:650px){.pay-row summary b,.pay-row summary small{display:block;float:none;margin:6px 0}.pay-row>a{text-align:left}.bill-grid{grid-template-columns:1fr}}
-@media print{body:has(.bill) header,.bill-tools{display:none}body:has(.bill),:root:has(.bill),.bill,.bill small{background:white;color:black}
-.bill,.bill-field{border:none;padding:0}.bill-field{min-height:0}.bill-grid{grid-template-columns:1fr 1fr}}
+@media(max-width:650px){.pay-row summary b,.pay-row summary small{display:block;float:none;margin:6px 0}.pay-row>a{text-align:left}}
 `;
