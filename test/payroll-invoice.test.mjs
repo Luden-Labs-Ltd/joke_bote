@@ -22,6 +22,16 @@ test("invoice shows one gross amount, zero tax and editable escaped billing fiel
   assert.doesNotMatch(html, /Иван|125 h|Удержание|USD\/h|<address>/);
   assert.match(print([row, { ...row, net: 20000 }], false), /Total:<span>\$1,333</);
   assert.equal(print([row], true).match(/ИВАН ТЕСТОВ/g).length, 2);
+  assert.match(html, />N\/A<\/div>/);
+  assert.match(html, />Professional services, December 2026</);
+  const item = role => print([{ ...row, role }], true);
+  assert.match(item(null), />Software development services, December 2026</);
+  assert.match(item("Design"), />Design services, December 2026</);
+  assert.match(item("AI Video Creator"), />AI video production services, December 2026</);
+  assert.match(item(""), />Professional services, December 2026</);
+  process.env.PAYROLL_INVOICE_DEFAULTS = JSON.stringify({ po: " PO-42 " });
+  assert.match(item("<Art>"), />&lt;Art&gt; services, December 2026</);
+  assert.match(item("Design"), />PO-42</);
   process.env.PAYROLL_INVOICE_DEFAULTS = "bad";
   assert.match(print([row], true), /INVOICE/);
 });

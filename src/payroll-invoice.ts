@@ -30,17 +30,29 @@ export function invoiceReport(rows: PayrollRow[], month: string) {
   ].join("\n");
 }
 
+function serviceDescription(role: string | null | undefined) {
+  if (role === null) return "Software development services";
+  const title = role?.trim().replace(/\s+/g, " ");
+  if (!title) return "Professional services";
+  if (/^(?:graphic )?design(?:er)?$|^дизайн(?:ер)?$/i.test(title)) return "Design services";
+  if (/^(ai )?video creator$/i.test(title)) return title.toLowerCase().startsWith("ai ") ? "AI video production services" : "Video production services";
+  return /services$/i.test(title) ? title : title + " services";
+}
+
 export function invoiceData(rows: PayrollRow[], month: string, individual: boolean, now = new Date()) {
   const template = defaults();
   const issuer = individual ? rows[0].name.toUpperCase() : template.issuer;
   const totals = invoiceTotals(rows);
   const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Europe/Minsk" }).format(now);
   const number = month.replace("-", "") + (individual ? "-" + rows[0].id : "");
-  return { template, issuer, ...totals, amount: wholeUsd(totals.due), date, number };
+  const period = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(month + "-01T00:00:00Z"));
+  const item = serviceDescription(individual ? rows[0].role : undefined) + ", " + period;
+  const po = template.po.trim() || "N/A";
+  return { template, issuer, po, item, ...totals, amount: wholeUsd(totals.due), date, number };
 }
 
 export function payrollInvoice(rows: PayrollRow[], month: string, escape: (value: string) => string, individual: boolean) {
-  const { template, issuer, before, rounding, fee, due, amount, date, number } = invoiceData(rows, month, individual);
+  const { template, issuer, po, item, before, rounding, fee, due, amount, date, number } = invoiceData(rows, month, individual);
   const field = (label: string, value: string, css = "") =>
     `<div class="bill-field ${css}" role="textbox" aria-label="${label}" contenteditable="plaintext-only" spellcheck="false">${escape(value)}</div>`;
   return `<div class="bill-tools"><a href="/admin/payroll?month=${month}">← Зарплаты</a>
@@ -63,12 +75,12 @@ export function payrollInvoice(rows: PayrollRow[], month: string, escape: (value
         <div class="bill-meta">
           <div>Date:${field("Issue date", date)}</div>
           <div>Payment Terms:${field("Payment terms", template.terms)}</div>
-          <div>PO Number:${field("PO number", template.po)}</div>
+          <div>PO Number:${field("PO number", po)}</div>
           <div class="bill-balance">Balance Due:<b>${amount}</b></div>
         </div>
       </div>
       <table aria-label="Invoice items"><thead><tr><th>Item</th><th>Quantity</th><th>Rate</th><th>Amount</th></tr></thead>
-        <tbody><tr><td>${field("Item", "")}</td><td>1</td><td>${amount}</td><td>${amount}</td></tr></tbody></table>
+        <tbody><tr><td>${field("Item", item)}</td><td>1</td><td>${amount}</td><td>${amount}</td></tr></tbody></table>
       <div class="bill-meta bill-totals"><div>Subtotal:<span>${amount}</span></div>
         <div>Tax (0%):<span>$0</span></div><div>Total:<span>${amount}</span></div></div>
     </section>`;

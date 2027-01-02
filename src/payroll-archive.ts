@@ -10,7 +10,7 @@ const regular = require.resolve("dejavu-fonts-ttf/ttf/DejaVuSansCondensed.ttf");
 const bold = require.resolve("dejavu-fonts-ttf/ttf/DejaVuSansCondensed-Bold.ttf");
 
 async function invoicePdf(row: PayrollRow, month: string, now: Date) {
-  const { issuer, template, number, date, amount } = invoiceData([row], month, true, now);
+  const { issuer, template, po, item, number, date, amount } = invoiceData([row], month, true, now);
   const doc = new PDFDocument({ size: "LETTER", margin: 0, info: { Title: "Invoice " + number } });
   const chunks: Buffer[] = [];
   const result = new Promise<Buffer>((resolve, reject) => {
@@ -42,7 +42,7 @@ async function invoicePdf(row: PayrollRow, month: string, now: Date) {
     return text(value, 465, y, 102, true, ink, balance, size);
   }
   let y = top - 14;
-  for (const [label, value] of [["Date:", date], ["Payment Terms:", template.terms], ["PO Number:", template.po]]) {
+  for (const [label, value] of [["Date:", date], ["Payment Terms:", template.terms], ["PO Number:", po]]) {
     y = Math.max(y + 22, pair(label, value, y) + 5);
   }
   pair("Balance Due:", amount, y + 1, true);
@@ -57,6 +57,7 @@ async function invoicePdf(row: PayrollRow, month: string, now: Date) {
   text("Quantity", 372, table + 4, 65, false, "white");
   text("Rate", 434, table + 4, 59, true, "white");
   text("Amount", 498, table + 4, 69, true, "white");
+  text(item, 44, table + 29, 310);
   text("1", 372, table + 29, 45);
   const size = Math.min(10, 700 / doc.font(regular).fontSize(10).widthOfString(amount));
   text(amount, 420, table + 29, 73, true, ink, false, size);
