@@ -464,7 +464,7 @@ async function initializeManagerBot(): Promise<void> {
           edit: async (item, delivery, correction) => {
             if (!githubCommitChatIds.has(delivery.chat_id)) throw new Error("Inactive destination");
             const url = `https://github.com/${item.repository}/commit/${item.sha}`;
-            const text = renderCommitMessage(item.repository, delivery.author, url, correction);
+            const text = renderCommitMessage(item.repository, commitStore.commitDisplayName(item.repository, item.sha) ?? delivery.author, url, correction);
             await bot.telegram.editMessageText(delivery.chat_id, delivery.message_id, undefined, text,
               { parse_mode: "HTML", link_preview_options: { is_disabled: true } });
           },
@@ -717,11 +717,13 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
       });
       return null;
     }
+    const author = commitStore.commitDisplayName(payload.repository.full_name, commit.id)
+      ?? (commit.author.username || commit.author.name || payload.sender.login);
     return {
       sha: commit.id,
-      author: commit.author.username || commit.author.name || payload.sender.login,
+      author,
       patchHash: apiFilesComplete ? commitPatchHash(details.files) : undefined,
-      text: formatGitHubCommitMessage(payload, commit, analysis),
+      text: renderCommitMessage(payload.repository.full_name, author, `${payload.repository.html_url}/commit/${commit.id}`, analysis),
       mergeTreeSha: details.commit?.tree?.sha,
       parentShas: details.parents?.map((parent) => parent.sha),
     };
@@ -739,11 +741,6 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
     send: (chatId, text) => bot.telegram.sendMessage(chatId, text, { parse_mode: "HTML", link_preview_options: { is_disabled: true } }),
   });
   failures.forEach((error) => console.error("GitHub commit notification failed", error));
-}
-
-function formatGitHubCommitMessage(payload: GitHubPushPayload, commit: GitHubCommit, analysis: GitHubCommitAnalysis): string {
-  return renderCommitMessage(payload.repository.full_name, commit.author.username || commit.author.name || payload.sender.login,
-    `${payload.repository.html_url}/commit/${commit.id}`, analysis);
 }
 
 function renderCommitMessage(repository: string, name: string, url: string, analysis: GitHubCommitAnalysis): string {

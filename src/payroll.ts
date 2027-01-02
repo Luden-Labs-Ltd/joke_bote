@@ -1,3 +1,4 @@
+import { initAuthorNames, personKey } from "./author-names.js";
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { monthDays, nextMonth, selectedMonth } from "./month.js";
@@ -70,6 +71,7 @@ type PayrollRecord = Omit<PayrollRow, "archived" | "revision"> & {
 
 export class Payroll {
   constructor(private readonly db: Database.Database) {
+    initAuthorNames(db);
     db.exec(`
       CREATE TABLE IF NOT EXISTS payroll_people (
         author_id INTEGER PRIMARY KEY REFERENCES authors(id), role TEXT NOT NULL,
@@ -93,7 +95,7 @@ export class Payroll {
     if (!name || name.length > 100 || role.length > 100) {
       throw new PayrollValidationError("Укажите имя. Имя и роль могут содержать до 100 символов каждое.");
     }
-    const key = JSON.stringify([name, role]).normalize("NFC").toLowerCase();
+    const key = personKey(name, role);
     return this.db.transaction(() => {
       if (this.db.prepare("SELECT 1 FROM payroll_people WHERE person_key = ? AND (end_month IS NULL OR end_month > ?)").get(key, month)) {
         throw new PayrollConflictError("Сотрудник с таким именем и ролью уже добавлен.");
@@ -115,10 +117,10 @@ export class Payroll {
         FROM product_commits c JOIN authors profile ON profile.id = c.author_id
         WHERE date(c.committed_at, '+3 hours') >= @start AND date(c.committed_at, '+3 hours') < @end
       ), roster AS (
-        SELECT a.id, a.name, p.role,
+        SELECT a.id, a.commit_name AS name, p.role,
           CASE WHEN p.author_id IS NOT NULL THEN p.start_month > @month OR (p.end_month IS NOT NULL AND p.end_month <= @month)
             ELSE a.hidden != 0 OR a.merged_into IS NOT NULL OR active.id IS NULL END AS archived
-        FROM authors a LEFT JOIN active ON active.id = a.id
+        FROM named_authors a LEFT JOIN active ON active.id = a.id
         LEFT JOIN payroll_people p ON p.author_id = a.id
       )
       SELECT a.id, a.name, a.role, a.archived,

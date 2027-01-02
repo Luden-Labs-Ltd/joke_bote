@@ -1,3 +1,4 @@
+import { authorNameForm } from "./author-name-view.js";
 import { gross, type PayrollRow } from "./payroll.js";
 import { monthDays, monthLabel } from "./month.js";
 
@@ -48,6 +49,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
       <details ${row.id === edit ? "open" : ""}><summary><strong>${escape(row.name)}</strong>${row.role !== null ? ` <small>${escape(row.role || "Добавлен вручную")}</small>` : ""} <small>#${row.id}</small> ${row.archived ? "(архив)" : ""}
       <small>${row.rate ? hourly ? money(row.rate) + " USD/ч" + (row.hours ? " × " + decimal(row.hours) + " ч" : "") : money(row.rate) + " USD/мес." : ""}</small>
       <b>${row.net ? money(row.net) + " USD" : "Не рассчитано"}</b></summary>
+      ${!row.archived || row.role !== null ? authorNameForm(row, month, csrf, "payroll", escape) : ""}
       ${row.archived ? "" : `<form class="filters pay-edit" method="post" action="/admin/payroll">${fields}
         <input type="hidden" name="action" value="save">
         <label>Оплата<select name="mode"><option value="hourly">Почасовая</option><option value="fixed" ${hourly ? "" : "selected"}>За месяц</option></select></label>

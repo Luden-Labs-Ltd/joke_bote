@@ -272,6 +272,19 @@ test("admin requires login and CSRF for changes", async () => {
     assert.match(individual, /Video &lt;QA&gt; · Motion &amp; Design/);
     assert.match(individual, />222\.22 USD</);
     assert.match(await (await fetch(invoice, { headers })).text(), />1333\.33 USD</);
+    const rename = (patch = {}) => fetch(base + "/admin/people/rename", { method: "POST", redirect: "manual", headers,
+      body: new URLSearchParams({ csrf, month: "2025-01", id, source: "payroll", expected: "Alice", name: "Alice <Smith>", ...patch }) });
+    assert.equal((await rename({ csrf: "" })).status, 403);
+    assert.equal((await rename({ name: "   " })).status, 400);
+    assert.equal((await rename()).headers.get("location"), `/admin/payroll?month=2025-01&edit=${id}#pay-${id}`);
+    assert.equal((await rename()).status, 409);
+    for (const path of [invoice, payroll + "?month=2025-01", base + "/admin/people/" + id, base + "/admin/commits", base + "/admin?month=2025-01"]) {
+      const content = await (await fetch(path, { headers })).text();
+      assert.match(content, /Alice &lt;Smith&gt;/);
+      assert.doesNotMatch(content, /Alice <Smith>/);
+    }
+    assert.equal((await rename({ expected: "Alice <Smith>", name: "Alice Smith", source: "profile" })).headers.get("location"),
+      `/admin/people/${id}?month=2025-01`);
     const goodPost = await fetch(`${base}/admin/hide`, { method: "POST", redirect: "manual", headers: { Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, id: String(store.authors()[0].id), hidden: "1" }) });
     assert.equal(goodPost.status, 303);
     assert.equal(store.authors()[0].hidden, 1);

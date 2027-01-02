@@ -1,3 +1,4 @@
+import { renameAuthor } from "./author-names.js";
 import { Payroll } from "./payroll.js";
 import { CommitAuditStore } from "./commit-audit.js";
 import Database from "better-sqlite3";
@@ -333,14 +334,24 @@ export class CommitStore {
     }).map(({ repository, sha }) => ({ repository, sha }));
   }
 
+  renameAuthor(id: number, expectedName: string, name: string): void {
+    renameAuthor(this.db, id, expectedName, name);
+  }
+
+  commitDisplayName(repository: string, sha: string): string | undefined {
+    return this.db.prepare(`SELECT a.notification_name FROM commits c
+      JOIN named_authors a ON a.id = c.author_id WHERE c.repository = ? AND c.sha = ?`)
+      .pluck().get(repository, sha) as string | null ?? undefined;
+  }
+
   authors(month = currentMonth()): Author[] {
     const next = nextMonth(month);
-    return this.db.prepare(`SELECT a.id, a.name, a.github_login, a.hidden, a.merged_into,
+    return this.db.prepare(`SELECT a.id, a.display_name AS name, a.github_login, a.hidden, a.merged_into,
       COUNT(c.sha) AS commits, MAX(c.committed_at) AS last_commit,
       SUM(CASE WHEN date(c.committed_at, '+3 hours') >= ? AND date(c.committed_at, '+3 hours') < ? THEN 1 ELSE 0 END) AS month_commits
-      FROM authors a LEFT JOIN product_commits c ON c.author_id = a.id
+      FROM named_authors a LEFT JOIN product_commits c ON c.author_id = a.id
       WHERE a.id NOT IN (SELECT author_id FROM payroll_people)
-      GROUP BY a.id ORDER BY month_commits DESC, a.name`).all(`${month}-01`, `${next}-01`) as Author[];
+      GROUP BY a.id ORDER BY month_commits DESC, a.display_name`).all(`${month}-01`, `${next}-01`) as Author[];
   }
 
   authorActivity(id: number, month = currentMonth()): AuthorActivity {
@@ -348,7 +359,7 @@ export class CommitStore {
     const args = [id, id, `${month}-01`, `${nextMonth(month)}-01`];
     const days = this.db.prepare(`SELECT date(c.committed_at, '+3 hours') AS day, COUNT(*) AS commits FROM product_commits c JOIN authors a ON a.id = c.author_id WHERE ${where} GROUP BY day ORDER BY day`).all(...args) as { day: string; commits: number }[];
     const repositories = this.db.prepare(`SELECT c.repository, COUNT(*) AS commits FROM product_commits c JOIN authors a ON a.id = c.author_id WHERE ${where} GROUP BY c.repository ORDER BY commits DESC, c.repository`).all(...args) as { repository: string; commits: number }[];
-    const recent = this.db.prepare(`SELECT c.*, a.name AS author_name, s.additions, s.deletions, s.changed_files FROM product_commits c JOIN authors a ON a.id = c.author_id LEFT JOIN commit_stats s ON s.repository = c.repository AND s.sha = c.sha WHERE ${where} ORDER BY c.committed_at DESC LIMIT 500`).all(...args) as CommitRow[];
+    const recent = this.db.prepare(`SELECT c.*, a.commit_name AS author_name, s.additions, s.deletions, s.changed_files FROM product_commits c JOIN named_authors a ON a.id = c.author_id LEFT JOIN commit_stats s ON s.repository = c.repository AND s.sha = c.sha WHERE ${where} ORDER BY c.committed_at DESC LIMIT 500`).all(...args) as CommitRow[];
     return { activeDays: days.length, repositoryCount: repositories.length, days, repositories, recent };
   }
 
@@ -358,7 +369,7 @@ export class CommitStore {
   }
 
   authorCommitBySha(id: number, sha: string): CommitRow | undefined {
-    return this.db.prepare(`SELECT c.*, a.name AS author_name, s.additions, s.deletions, s.changed_files FROM commits c JOIN authors a ON a.id = c.author_id LEFT JOIN commit_stats s ON s.repository = c.repository AND s.sha = c.sha
+    return this.db.prepare(`SELECT c.*, a.commit_name AS author_name, s.additions, s.deletions, s.changed_files FROM commits c JOIN named_authors a ON a.id = c.author_id LEFT JOIN commit_stats s ON s.repository = c.repository AND s.sha = c.sha
       WHERE c.sha = ? AND (a.id = ? OR a.merged_into = ?) LIMIT 1`).get(sha, id, id) as CommitRow | undefined;
   }
 
@@ -392,7 +403,7 @@ export class CommitStore {
     if (filters.from) { conditions.push("datetime(c.committed_at, '+3 hours') >= datetime(?)"); values.push(`${filters.from}T00:00:00Z`); }
     if (filters.to) { conditions.push("datetime(c.committed_at, '+3 hours') < datetime(?, '+1 day')"); values.push(`${filters.to}T00:00:00Z`); }
     const where = conditions.length ? `WHERE ${conditions.join(" AND ")}` : "";
-    return this.db.prepare(`SELECT c.*, a.name AS author_name, s.additions, s.deletions, s.changed_files FROM commits c JOIN authors a ON a.id = c.author_id LEFT JOIN commit_stats s ON s.repository = c.repository AND s.sha = c.sha ${where}
+    return this.db.prepare(`SELECT c.*, a.commit_name AS author_name, s.additions, s.deletions, s.changed_files FROM commits c JOIN named_authors a ON a.id = c.author_id LEFT JOIN commit_stats s ON s.repository = c.repository AND s.sha = c.sha ${where}
       ORDER BY c.committed_at DESC LIMIT 50 OFFSET ?`).all(...values, Math.max(0, (filters.page ?? 1) - 1) * 50) as CommitRow[];
   }
 
