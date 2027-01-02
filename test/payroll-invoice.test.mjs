@@ -37,9 +37,9 @@ test("invoice shows one gross amount, zero tax and editable escaped billing fiel
 });
 
 test("customer report sums separately rounded invoices and omits payroll details", () => {
-  const rows = [{ name: "Иван Иванов", net: 100003 }, { name: "Jane Smith", net: 100003 }];
+  const rows = [{ name: "Иван Иванов", role: " Tech\n Lead ", net: 100003 }, { name: "Jane Smith", net: 100003 }];
   assert.equal(invoiceReport(rows, "2026-12").replaceAll("\u00a0", " "),
-    "Инвойсы за декабрь 2026 г.\n\nИван Иванов: $1 111\nJane Smith: $1 111\n\nИтого к оплате: $2 222");
+    "Инвойсы за декабрь 2026 г.\n\nИван Иванов (Tech Lead): $1 111\nJane Smith: $1 111\n\nИтого к оплате: $2 222");
 });
 
 test("rounds individual invoices to whole dollars, half up, without changing payroll", () => {

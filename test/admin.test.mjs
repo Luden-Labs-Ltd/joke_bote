@@ -291,6 +291,7 @@ test("admin requires login and CSRF for changes", async () => {
       assert.match(filename, /^Invoice (Alice|Video QA) 2025-01-\d+\.pdf$/);
       assert.equal(Buffer.from(bytes.slice(0, 5)).toString(), "%PDF-");
     }
+    assert.match(exportPage, /<textarea[^>]*>[^<]*Video &lt;QA&gt; \(Motion &amp; Design\): \$222/);
     assert.match(exportPage, /Итого к оплате: \$1\s333/);
     assert.doesNotMatch(exportPage, /report-language|Invoices for/);
     assert.match(exportPage, /Округление за месяц<strong>-\$0\.33/);
@@ -301,7 +302,9 @@ test("admin requires login and CSRF for changes", async () => {
     assert.equal((await rename({ name: "Alice", expectedRole: "", role: "QA <Team>" })).status, 303);
     assert.equal((await fetch(archive, { headers })).status, 409);
     for (const path of [payroll + "?month=2025-01", base + "/admin/people/" + id]) {
-      assert.match(await (await fetch(path, { headers })).text(), /name="role" value="QA &lt;Team&gt;"/);
+      const page = await (await fetch(path, { headers })).text();
+      assert.match(page, /name="role" value="QA &lt;Team&gt;"/);
+      if (path.startsWith(payroll)) assert.match(page, /<textarea[^>]*>[^<]*Alice \(QA &lt;Team&gt;\): \$1\s111/);
     }
     assert.equal((await rename()).headers.get("location"), `/admin/payroll?month=2025-01&edit=${id}#pay-${id}`);
     assert.equal((await rename()).status, 409);

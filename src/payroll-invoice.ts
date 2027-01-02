@@ -25,7 +25,11 @@ export function invoiceReport(rows: PayrollRow[], month: string) {
   const dollars = (cents: number) => "$" + (cents / 100).toLocaleString("ru-RU");
   return [
     `Инвойсы за ${monthLabel(month)}`, "",
-    ...rows.map(row => `${row.name.replace(/\s+/g, " ")}: ${dollars(invoiceAmount(row.net).due)}`),
+    ...rows.map(row => {
+      const name = row.name.replace(/\s+/g, " ");
+      const role = row.role?.trim().replace(/\s+/g, " ");
+      return `${name}${role ? " (" + role + ")" : ""}: ${dollars(invoiceAmount(row.net).due)}`;
+    }),
     "", `Итого к оплате: ${dollars(invoiceTotals(rows).due)}`,
   ].join("\n");
 }

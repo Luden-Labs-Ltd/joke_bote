@@ -33,7 +33,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
     <div class="stat-line">К оплате заказчиком<strong>${wholeUsd(due)}</strong></div>
     <div class="stat-line">Удержание 10% от счёта<strong>${usd(fee)}</strong></div>
     <div class="stat-line">${surplus < 0 ? "Не хватает после удержания" : "Остаток после удержания и выплат"}<strong>${usd(surplus)}</strong></div>
-    <p class="muted">Каждый инвойс округляется до целого доллара, от 50 центов вверх. В отчёте для заказчика видны только итоговые суммы.</p>
+    <p class="muted">Каждый инвойс округляется до целого доллара, от 50 центов вверх. Заказчик увидит имена, специализации и суммы к оплате без ставок и удержаний.</p>
     ${paid.length ? `<div class="pay-actions">
       <a href="/admin/payroll/archive?month=${month}&amp;revision=${invoiceRevision(paid)}">Скачать все PDF в ZIP (${paid.length})</a>
       <button type="button" id="preview-report" aria-expanded="false" aria-controls="invoice-report">Превью отчёта</button>
