@@ -9,16 +9,19 @@ import { gross, Payroll, PayrollConflictError, PayrollNotFoundError, PayrollVali
 const january = "2025-01";
 const february = "2025-02";
 const march = "2025-03";
+const april = "2025-04";
 
 function createAuthors(db) {
   db.pragma("foreign_keys = ON");
   db.exec(`
     CREATE TABLE authors (
-      id INTEGER PRIMARY KEY, name TEXT NOT NULL,
+      id INTEGER PRIMARY KEY, identity_key TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
       hidden INTEGER NOT NULL DEFAULT 0, merged_into INTEGER REFERENCES authors(id)
     );
     CREATE TABLE product_commits(author_id INTEGER, committed_at TEXT);
-    INSERT INTO authors(id, name) VALUES (1, 'Alice'), (2, 'Bob'), (3, 'Charlie'), (4, 'Dana');
+    INSERT INTO authors(id, identity_key, name) VALUES
+      (1, 'github:alice', 'Alice'), (2, 'github:bob', 'Bob'),
+      (3, 'github:charlie', 'Charlie'), (4, 'github:dana', 'Dana');
     INSERT INTO product_commits SELECT id, month || '-15T12:00:00Z' FROM authors CROSS JOIN
       (SELECT '2024-12' month UNION ALL SELECT '2025-01' UNION ALL SELECT '2025-02' UNION ALL SELECT '2025-03');
   `);
@@ -151,4 +154,64 @@ test("activity uses Minsk month boundaries and includes merged profiles only thr
   payroll.save(january, 2, form(payroll, january, {}, 2));
   db.exec("DELETE FROM product_commits");
   assert.equal(row(payroll, january, 2).archived, true);
+});
+
+test("includes manual employees without commits from the selected month and carries their hourly rate", t => {
+  const { db, payroll } = open(t);
+  const id = payroll.addPerson(february, "София", "Дизайнер");
+  const added = row(payroll, february, id);
+  assert.equal(row(payroll, january, id), undefined);
+  assert.equal(added.name, "София");
+  assert.equal(added.role, "Дизайнер");
+  assert.equal(added.archived, false);
+  assert.equal(row(payroll, february).role, null);
+  assert.equal(db.prepare("SELECT count(*) FROM product_commits WHERE author_id = ?").pluck().get(id), 0);
+
+  payroll.save(february, id, form(payroll, february, { rate: "42,50", hours: "12,25" }, id));
+  assert.deepEqual(amounts(row(payroll, february, id)), { mode: "hourly", rate: 4250, hours: 1225, net: 52063 });
+  assert.deepEqual(amounts(row(payroll, march, id)), { mode: "hourly", rate: 4250, hours: 0, net: 0 });
+});
+
+test("requires a manual employee name, allows an empty role and rejects case-insensitive duplicates", t => {
+  const { payroll } = open(t);
+  assert.throws(() => payroll.addPerson(february, "  ", "Дизайнер"), PayrollValidationError);
+  const id = payroll.addPerson(february, "София", "Дизайнер");
+  assert.throws(() => payroll.addPerson(february, "СОФИЯ", "дизайнер"), PayrollConflictError);
+  const noRole = payroll.addPerson(february, "София", "");
+  assert.notEqual(noRole, id);
+  assert.equal(row(payroll, february, noRole).role, "");
+});
+
+test("archives manual employees from the selected month while preserving saved payouts", t => {
+  const { payroll } = open(t);
+  const id = payroll.addPerson(january, "София", "Дизайнер");
+  payroll.save(january, id, form(payroll, january, {}, id));
+  const staleArchive = new URLSearchParams({ action: "archive", revision: row(payroll, february, id).revision });
+  payroll.save(february, id, form(payroll, february, {}, id));
+  assert.throws(() => payroll.save(february, id, staleArchive), PayrollConflictError);
+  payroll.save(march, id, form(payroll, march, { hours: "2" }, id));
+  const previous = row(payroll, january, id);
+  const februaryAmounts = amounts(row(payroll, february, id));
+  const marchAmounts = amounts(row(payroll, march, id));
+  const stale = form(payroll, february, {}, id);
+  assert.equal(row(payroll, april, id).archived, false);
+
+  const archive = new URLSearchParams({ action: "archive", revision: stale.get("revision") });
+  payroll.save(february, id, archive);
+  assert.deepEqual(row(payroll, january, id), previous);
+  assert.equal(row(payroll, february, id).archived, true);
+  assert.equal(row(payroll, february, id).role, "Дизайнер");
+  assert.deepEqual(amounts(row(payroll, february, id)), februaryAmounts);
+  assert.equal(row(payroll, march, id).archived, true);
+  assert.deepEqual(amounts(row(payroll, march, id)), marchAmounts);
+  assert.equal(row(payroll, april, id), undefined);
+  assert.throws(() => payroll.save(february, id, stale), PayrollConflictError);
+});
+
+test("rejects archiving a GitHub author through payroll", t => {
+  const { payroll } = open(t);
+  const author = row(payroll, february);
+  const archive = new URLSearchParams({ action: "archive", revision: author.revision });
+  assert.throws(() => payroll.save(february, author.id, archive), PayrollValidationError);
+  assert.deepEqual(row(payroll, february), author);
 });

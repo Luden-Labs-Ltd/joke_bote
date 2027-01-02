@@ -6,6 +6,7 @@ export type PayrollRow = {
   id: number;
   name: string;
   archived: boolean;
+  role: string | null;
   mode: "hourly" | "fixed";
   rate: number;
   hours: number;
@@ -70,6 +71,10 @@ type PayrollRecord = Omit<PayrollRow, "archived" | "revision"> & {
 export class Payroll {
   constructor(private readonly db: Database.Database) {
     db.exec(`
+      CREATE TABLE IF NOT EXISTS payroll_people (
+        author_id INTEGER PRIMARY KEY REFERENCES authors(id), role TEXT NOT NULL,
+        person_key TEXT NOT NULL, start_month TEXT NOT NULL, end_month TEXT
+      );
       CREATE TABLE IF NOT EXISTS payroll_entries (
         author_id INTEGER NOT NULL REFERENCES authors(id), month TEXT NOT NULL,
         mode TEXT CHECK(mode IN ('hourly', 'fixed')), rate INTEGER CHECK(rate > 0),
@@ -81,6 +86,27 @@ export class Payroll {
     `);
   }
 
+  addPerson(month: string, name: string, role: string): number {
+    validateMonth(month);
+    name = name.trim().replace(/\s+/g, " ");
+    role = role.trim().replace(/\s+/g, " ");
+    if (!name || name.length > 100 || role.length > 100) {
+      throw new PayrollValidationError("Укажите имя. Имя и роль могут содержать до 100 символов каждое.");
+    }
+    const key = JSON.stringify([name, role]).normalize("NFC").toLowerCase();
+    return this.db.transaction(() => {
+      if (this.db.prepare("SELECT 1 FROM payroll_people WHERE person_key = ? AND (end_month IS NULL OR end_month > ?)").get(key, month)) {
+        throw new PayrollConflictError("Сотрудник с таким именем и ролью уже добавлен.");
+      }
+      // Keep one foreign key for payments without identifying manual staff as GitHub contributors.
+      const id = Number(this.db.prepare("INSERT INTO authors(identity_key, name, hidden) VALUES (?, ?, 1)")
+        .run(`payroll:${randomUUID()}`, name).lastInsertRowid);
+      this.db.prepare("INSERT INTO payroll_people(author_id, role, person_key, start_month) VALUES (?, ?, ?, ?)")
+        .run(id, role, key, month);
+      return id;
+    }).immediate();
+  }
+
   private rows(month: string, id?: number): PayrollRow[] {
     const params = { month, start: `${month}-01`, end: `${nextMonth(month)}-01` };
     const records = this.db.prepare(`
@@ -88,20 +114,26 @@ export class Payroll {
         SELECT DISTINCT COALESCE(profile.merged_into, profile.id) AS id
         FROM product_commits c JOIN authors profile ON profile.id = c.author_id
         WHERE date(c.committed_at, '+3 hours') >= @start AND date(c.committed_at, '+3 hours') < @end
+      ), roster AS (
+        SELECT a.id, a.name, p.role,
+          CASE WHEN p.author_id IS NOT NULL THEN p.start_month > @month OR (p.end_month IS NOT NULL AND p.end_month <= @month)
+            ELSE a.hidden != 0 OR a.merged_into IS NOT NULL OR active.id IS NULL END AS archived
+        FROM authors a LEFT JOIN active ON active.id = a.id
+        LEFT JOIN payroll_people p ON p.author_id = a.id
       )
-      SELECT a.id, a.name, (a.hidden != 0 OR a.merged_into IS NOT NULL OR active.id IS NULL) AS archived,
+      SELECT a.id, a.name, a.role, a.archived,
         COALESCE(saved.mode, carry.mode, 'hourly') AS mode,
         COALESCE(saved.rate, carry.rate, 0) AS rate,
         COALESCE(saved.hours, 0) AS hours, COALESCE(saved.net, 0) AS net,
         saved.revision AS savedRevision, carry.revision AS carriedRevision
-      FROM authors a LEFT JOIN active ON active.id = a.id
+      FROM roster a
       LEFT JOIN payroll_entries saved ON saved.author_id = a.id AND saved.month = @month
       LEFT JOIN payroll_entries carry ON saved.net IS NULL AND carry.author_id = a.id AND carry.month = (
         SELECT prior.month FROM payroll_entries prior
         WHERE prior.author_id = a.id AND prior.month < @month AND prior.net IS NOT NULL
         ORDER BY prior.month DESC LIMIT 1
       )
-      WHERE ((a.hidden = 0 AND a.merged_into IS NULL AND active.id IS NOT NULL) OR saved.net IS NOT NULL)
+      WHERE (a.archived = 0 OR saved.net IS NOT NULL)
       ${id === undefined ? "" : "AND a.id = @id"}
       ORDER BY archived, a.name COLLATE NOCASE, a.id
     `).all(id === undefined ? params : { ...params, id }) as PayrollRecord[];
@@ -122,7 +154,7 @@ export class Payroll {
     validateMonth(month);
     if (!Number.isSafeInteger(id) || id < 1) throw new PayrollValidationError("Проверьте сотрудника.");
     const action = form.get("action");
-    if (action !== "save" && action !== "clear") throw new PayrollValidationError("Проверьте действие.");
+    if (action !== "save" && action !== "clear" && action !== "archive") throw new PayrollValidationError("Проверьте действие.");
     const revision = form.get("revision");
     if (!revision) throw new PayrollValidationError("Обновите страницу выплаты.");
 
@@ -130,6 +162,11 @@ export class Payroll {
       const [row] = this.rows(month, id);
       if (!row) throw new PayrollNotFoundError("Сотрудник не найден за выбранный месяц.");
       if (row.revision !== revision) throw new PayrollConflictError("Выплата изменилась. Обновите страницу и повторите действие.");
+      if (action === "archive") {
+        if (row.role === null || row.archived) throw new PayrollValidationError("Можно убрать только добавленного вручную сотрудника.");
+        this.db.prepare("UPDATE payroll_people SET end_month = ? WHERE author_id = ?").run(month, id);
+        return;
+      }
       if (row.archived && action === "save") throw new PayrollConflictError("Выплата сотрудника находится в архиве.");
       if (action === "clear" && row.net === 0) return;
 

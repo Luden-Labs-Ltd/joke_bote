@@ -255,6 +255,23 @@ test("admin requires login and CSRF for changes", async () => {
       assert.match(bill, />111\.11 USD</);
       assert.match(bill, />1111\.11 USD</);
     }
+    const add = { action: "add", name: "Video <QA>", role: "Motion & Design" };
+    assert.equal((await save({ ...add, csrf: "" })).status, 403);
+    const created = await save(add);
+    assert.equal(created.status, 303);
+    const manualId = Number(new URL(created.headers.get("location"), base).searchParams.get("edit"));
+    assert.ok(manualId > 0);
+    assert.equal(store.authors().length, 1);
+    assert.throws(() => store.mergeAuthor(Number(id), manualId));
+    const manualPage = await (await fetch(base + created.headers.get("location"), { headers })).text();
+    assert.match(manualPage, /<details open><summary><strong>Video &lt;QA&gt;/);
+    assert.match(manualPage, /Motion &amp; Design/);
+    const manual = store.payroll.list("2025-01").find(row => row.id === manualId);
+    assert.equal((await save({ id: String(manualId), revision: manual.revision, mode: "fixed", rate: "200" })).status, 303);
+    const individual = await (await fetch(invoice + "&id=" + manualId, { headers })).text();
+    assert.match(individual, /Video &lt;QA&gt; · Motion &amp; Design/);
+    assert.match(individual, />222\.22 USD</);
+    assert.match(await (await fetch(invoice, { headers })).text(), />1333\.33 USD</);
     const goodPost = await fetch(`${base}/admin/hide`, { method: "POST", redirect: "manual", headers: { Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, id: String(store.authors()[0].id), hidden: "1" }) });
     assert.equal(goodPost.status, 303);
     assert.equal(store.authors()[0].hidden, 1);

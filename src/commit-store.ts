@@ -339,6 +339,7 @@ export class CommitStore {
       COUNT(c.sha) AS commits, MAX(c.committed_at) AS last_commit,
       SUM(CASE WHEN date(c.committed_at, '+3 hours') >= ? AND date(c.committed_at, '+3 hours') < ? THEN 1 ELSE 0 END) AS month_commits
       FROM authors a LEFT JOIN product_commits c ON c.author_id = a.id
+      WHERE a.id NOT IN (SELECT author_id FROM payroll_people)
       GROUP BY a.id ORDER BY month_commits DESC, a.name`).all(`${month}-01`, `${next}-01`) as Author[];
   }
 
@@ -407,14 +408,14 @@ export class CommitStore {
   }
 
   setHidden(id: number, hidden: boolean): void {
-    this.db.prepare("UPDATE authors SET hidden = ? WHERE id = ?").run(hidden ? 1 : 0, id);
+    this.db.prepare("UPDATE authors SET hidden = ? WHERE id = ? AND id NOT IN (SELECT author_id FROM payroll_people)").run(hidden ? 1 : 0, id);
   }
 
   mergeAuthor(source: number, target: number): void {
     if (source === target) throw new Error("Choose two different authors");
     this.db.transaction(() => {
-      const targetRow = this.db.prepare("SELECT id FROM authors WHERE id = ? AND merged_into IS NULL").get(target);
-      const sourceRow = this.db.prepare("SELECT id FROM authors WHERE id = ? AND merged_into IS NULL").get(source);
+      const targetRow = this.db.prepare("SELECT id FROM authors WHERE id = ? AND merged_into IS NULL AND id NOT IN (SELECT author_id FROM payroll_people)").get(target);
+      const sourceRow = this.db.prepare("SELECT id FROM authors WHERE id = ? AND merged_into IS NULL AND id NOT IN (SELECT author_id FROM payroll_people)").get(source);
       if (!targetRow || !sourceRow) throw new Error("Choose two existing unmerged authors");
       this.db.prepare("UPDATE authors SET merged_into = ? WHERE merged_into = ?").run(target, source);
       this.db.prepare("UPDATE authors SET merged_into = ?, hidden = 1 WHERE id = ?").run(target, source);

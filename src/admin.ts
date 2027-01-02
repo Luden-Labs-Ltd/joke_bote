@@ -80,6 +80,11 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
     try {
       if (url.pathname === "/admin/payroll") {
         if (form.get("month") !== postMonth) throw new PayrollValidationError("Проверьте месяц.");
+        if (form.get("action") === "add") {
+          const person = store.payroll.addPerson(postMonth, form.get("name") ?? "", form.get("role") ?? "");
+          redirect(response, `/admin/payroll?month=${postMonth}&edit=${person}#pay-${person}`);
+          return true;
+        }
         store.payroll.save(postMonth, id, form);
         redirect(response, `/admin/payroll?month=${postMonth}#pay-${id}`);
         return true;
@@ -169,7 +174,7 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
   }
 
   if (request.method === "GET" && url.pathname === "/admin/payroll") {
-    sendHtml(response, page("Зарплаты", monthPicker(month) + payrollView(store.payroll.list(month), month, csrf, escapeHtml), true, csrf));
+    sendHtml(response, page("Зарплаты", monthPicker(month) + payrollView(store.payroll.list(month), month, csrf, escapeHtml, Number(url.searchParams.get("edit"))), true, csrf));
     return true;
   }
   if (request.method === "GET" && url.pathname === "/admin/payroll/invoice") {

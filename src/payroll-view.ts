@@ -6,7 +6,7 @@ const money = (cents: number) => (cents / 100).toFixed(2);
 const decimal = (units: number) => units ? String(units / 100) : "";
 const total = (rows: PayrollRow[]) => rows.reduce((sum, row) => sum + row.net, 0);
 
-export function payrollView(rows: PayrollRow[], month: string, csrf: string, escape: Escape) {
+export function payrollView(rows: PayrollRow[], month: string, csrf: string, escape: Escape, edit?: number) {
   const weekdays = monthDays(month).filter(date => {
     const day = new Date(date).getUTCDay();
     return day >= 1 && day <= 5;
@@ -26,16 +26,26 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
     ${paid.some(row => row.archived) ? '<p class="notice">В итог входят сохранённые выплаты сотрудников из архива. Проверьте их перед печатью.</p>' : ""}
   </section>
   <section><h2>Активные сотрудники</h2>
+  <details class="pay-add"><summary>+ Добавить сотрудника</summary>
+    <p class="muted">Сотрудник появится в зарплатах с выбранного месяца. Аккаунт GitHub не нужен.</p>
+    <form class="filters" method="post" action="/admin/payroll">
+      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="month" value="${month}">
+      <input type="hidden" name="action" value="add">
+      <label>Имя сотрудника<input name="name" required maxlength="100"></label>
+      <label>Роль (необязательно)<input name="role" maxlength="100" placeholder="Например, дизайнер"></label>
+      <button>Добавить</button>
+    </form>
+  </details>
   <p><strong>Рабочие дни · ${weekdays} × 8 ч = ${hours} ч</strong></p>
   <p class="muted">Считаем весь месяц с понедельника по пятницу без вычета праздников. Часы можно изменить вручную.</p>
-  <p class="muted">Здесь сотрудники с изменениями продукта за месяц, как в «Обзоре». В инвойс входят только сохранённые выплаты.</p>
+  <p class="muted">Здесь активные сотрудники из «Обзора» и добавленные вручную. В инвойс входят только сохранённые выплаты.</p>
   ${rows.some(row => !row.archived) ? "" : "<p>В этом месяце пока нет активных сотрудников.</p>"}
   ${rows.map((row, index) => {
     const hourly = row.mode === "hourly";
     const fields = `<input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="month" value="${month}">
       <input type="hidden" name="id" value="${row.id}"><input type="hidden" name="revision" value="${escape(row.revision)}">`;
     return `${row.archived && !rows[index - 1]?.archived ? '</section><section><h2>Архив выплат</h2>' : ""}<div class="pay-row" id="pay-${row.id}">
-      <details><summary><strong>${escape(row.name)}</strong> <small>#${row.id}</small> ${row.archived ? "(архив)" : ""}
+      <details ${row.id === edit ? "open" : ""}><summary><strong>${escape(row.name)}</strong>${row.role !== null ? ` <small>${escape(row.role || "Добавлен вручную")}</small>` : ""} <small>#${row.id}</small> ${row.archived ? "(архив)" : ""}
       <small>${row.rate ? hourly ? money(row.rate) + " USD/ч" + (row.hours ? " × " + decimal(row.hours) + " ч" : "") : money(row.rate) + " USD/мес." : ""}</small>
       <b>${row.net ? money(row.net) + " USD" : "Не рассчитано"}</b></summary>
       ${row.archived ? "" : `<form class="filters pay-edit" method="post" action="/admin/payroll">${fields}
@@ -47,6 +57,10 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
       ${row.net ? `<form method="post" action="/admin/payroll" class="filters">${fields}
         <input type="hidden" name="action" value="clear">
         <label><input type="checkbox" required> Убрать выплату за ${month}</label><button class="quiet">Удалить</button></form>` : ""}
+      ${row.role !== null && !row.archived ? `<details><summary>Убрать из активных</summary>
+        <p>С ${month} сотрудник больше не будет в активном списке. Сохранённые выплаты останутся в расчётах.</p>
+        <form method="post" action="/admin/payroll">${fields}<input type="hidden" name="action" value="archive">
+          <button class="quiet">Убрать с выбранного месяца</button></form></details>` : ""}
       </details>
       ${row.net ? `<a href="${invoice}&amp;id=${row.id}">Инвойс на ${money(gross(row.net))} USD →</a>` : ""}
     </div>`;
@@ -65,7 +79,7 @@ export function payrollInvoice(rows: PayrollRow[], month: string, escape: Escape
     ${field("Issue date", new Date(Date.now() + 10800000).toISOString().slice(0, 10))}
     ${field("From")}${field("Bill to")}</div>
     <h2>Services · ${month}</h2>
-    ${rows.map(row => `<div class="stat-line"><span>${escape(row.name)}<br><small>${row.mode === "hourly" ? decimal(row.hours) + " h × " + money(row.rate) + " USD/h" : "Monthly fee"}</small></span><strong>${money(row.net)} USD</strong></div>`).join("")}
+    ${rows.map(row => `<div class="stat-line"><span>${escape(row.name)}${row.role ? " · " + escape(row.role) : ""}<br><small>${row.mode === "hourly" ? decimal(row.hours) + " h × " + money(row.rate) + " USD/h" : "Monthly fee"}</small></span><strong>${money(row.net)} USD</strong></div>`).join("")}
     <div class="stat-line">Fee coverage (10% of total)<strong>${money(due - net)} USD</strong></div>
     <div class="stat-line"><b>Total due</b><strong>${money(due)} USD</strong></div>
     ${field("Payment details")}</section>`;
@@ -88,6 +102,8 @@ document.querySelectorAll('.pay-edit').forEach(form => {
 `;
 
 export const payrollCss = `
+.pay-add summary{cursor:pointer;font-weight:600;color:#305cb8}.pay-add label,.pay-add input{max-width:100%;min-width:0}
+@media(prefers-color-scheme:dark){.pay-add summary{color:#a9c7ff}}
 .pay-row{padding:16px 0;border-top:1px solid #94a3b844;overflow-wrap:anywhere}
 .pay-row summary{cursor:pointer}.pay-row summary small{margin:0 12px}.pay-row summary b{float:right}
 .pay-row summary:after{content:"";display:block;clear:both}.pay-row form,.pay-row>a{margin-top:14px}
