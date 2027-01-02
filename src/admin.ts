@@ -92,6 +92,11 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
       }
       if (url.pathname === "/admin/payroll") {
         if (form.get("month") !== postMonth) throw new PayrollValidationError("Проверьте месяц.");
+        if (form.get("action") === "calculate-all") {
+          const count = store.payroll.calculateAll(postMonth, form);
+          redirect(response, `/admin/payroll?month=${postMonth}&calculated=${count}`);
+          return true;
+        }
         if (form.get("action") === "add") {
           const person = store.payroll.addPerson(postMonth, form.get("name") ?? "", form.get("role") ?? "");
           redirect(response, `/admin/payroll?month=${postMonth}&edit=${person}#pay-${person}`);
@@ -193,7 +198,7 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
   }
 
   if (request.method === "GET" && url.pathname === "/admin/payroll") {
-    sendHtml(response, page("Зарплаты", monthPicker(month) + payrollView(store.payroll.list(month), month, csrf, escapeHtml, Number(url.searchParams.get("edit"))), true, csrf));
+    sendHtml(response, page("Зарплаты", monthPicker(month) + payrollView(store.payroll.list(month), month, csrf, escapeHtml, Number(url.searchParams.get("edit")), url.searchParams.get("calculated")), true, csrf));
     return true;
   }
   if (request.method === "GET" && url.pathname === "/admin/payroll/archive") {

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import Database from "better-sqlite3";
-import { gross, Payroll, PayrollConflictError, PayrollNotFoundError, PayrollValidationError } from "../dist/payroll.js";
+import { batchRevision, gross, Payroll, PayrollConflictError, PayrollNotFoundError, PayrollValidationError } from "../dist/payroll.js";
 
 const january = "2025-01";
 const february = "2025-02";
@@ -214,4 +214,41 @@ test("rejects archiving a GitHub author through payroll", t => {
   const archive = new URLSearchParams({ action: "archive", revision: author.revision });
   assert.throws(() => payroll.save(february, author.id, archive), PayrollValidationError);
   assert.deepEqual(row(payroll, february), author);
+});
+
+test("batch uses monthly weekdays and fixed rates, keeps overrides and skips cleared or inactive people", t => {
+  const { db, payroll } = open(t);
+  const designer = payroll.addPerson(january, "Test Designer", "Design");
+  for (const id of [1, 2, 3, designer]) {
+    payroll.save(january, id, form(payroll, january, { rate: "8", hours: "125" }, id));
+  }
+  payroll.save(january, designer, form(payroll, january, { mode: "fixed", rate: "1400" }, designer));
+  payroll.save(february, 2, form(payroll, february, { hours: "80" }, 2));
+  const saved = row(payroll, february, 2);
+  db.exec("UPDATE authors SET hidden=1 WHERE id=3");
+  const batch = () => new URLSearchParams({ batchRevision: batchRevision(payroll.list(february)) });
+  const request = batch();
+  assert.equal(payroll.calculateAll(february, request), 2);
+  assert.deepEqual(amounts(row(payroll, february)), { mode: "hourly", rate: 800, hours: 16000, net: 128000 });
+  assert.deepEqual(amounts(row(payroll, february, designer)), { mode: "fixed", rate: 140000, hours: 0, net: 140000 });
+  assert.deepEqual(row(payroll, february, 2), saved);
+  assert.equal(row(payroll, february, 4).net, 0);
+  assert.throws(() => payroll.calculateAll(february, request), PayrollConflictError);
+  payroll.save(february, 1, form(payroll, february, { action: "clear" }));
+  assert.equal(payroll.calculateAll(february, batch()), 0);
+  assert.equal(row(payroll, february, 1).net, 0);
+  assert.equal(row(payroll, january, 1).hours, 12500);
+});
+
+test("batch saves edits together or rolls back the whole month", t => {
+  const { payroll } = open(t);
+  const batch = new URLSearchParams({ batchRevision: batchRevision(payroll.list(february)),
+    "edit-1": "mode=hourly&rate=8&hours=90.5", "edit-2": "mode=fixed&rate=-1" });
+  assert.throws(() => payroll.calculateAll(february, batch), PayrollValidationError);
+  assert.equal(row(payroll, february).net, 0);
+  batch.set("edit-2", "mode=fixed&rate=500");
+  assert.equal(payroll.calculateAll(february, batch), 2);
+  assert.equal(row(payroll, february).net, 72400);
+  assert.equal(row(payroll, february, 2).net, 50000);
+  assert.throws(() => payroll.calculateAll("invalid", batch), PayrollValidationError);
 });

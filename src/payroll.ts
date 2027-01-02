@@ -1,12 +1,13 @@
 import { initAuthorNames, personKey } from "./author-names.js";
 import type Database from "better-sqlite3";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { monthDays, nextMonth, selectedMonth } from "./month.js";
 
 export type PayrollRow = {
   id: number;
   name: string;
   archived: boolean;
+  cleared: boolean;
   role: string | null;
   mode: "hourly" | "fixed";
   rate: number;
@@ -52,6 +53,18 @@ export function invoiceTotals(rows: Pick<PayrollRow, "net">[]) {
   return { net, before, due, rounding: due - before, fee, surplus: due - fee - net };
 }
 
+export function workSchedule(month: string) {
+  const weekdays = monthDays(month).filter(date => {
+    const day = new Date(date).getUTCDay();
+    return day >= 1 && day <= 5;
+  }).length;
+  return { weekdays, hours: weekdays * 8 };
+}
+
+export function batchRevision(rows: PayrollRow[]) {
+  return createHash("sha256").update(JSON.stringify(rows.map(row => [row.revision, row.name]))).digest("hex");
+}
+
 function validateMonth(month: string): void {
   if (selectedMonth(month) !== month) throw new PayrollValidationError("Проверьте месяц выплаты.");
 }
@@ -81,7 +94,7 @@ function parseEntry(month: string, form: URLSearchParams): Pick<PayrollRow, "mod
   return { mode, rate, hours, net };
 }
 
-type PayrollRecord = Omit<PayrollRow, "archived" | "revision"> & {
+type PayrollRecord = Omit<PayrollRow, "archived" | "cleared" | "revision"> & {
   archived: 0 | 1;
   savedRevision: string | null;
   carriedRevision: string | null;
@@ -161,6 +174,7 @@ export class Payroll {
     return records.map(({ archived, savedRevision, carriedRevision, ...row }) => ({
       ...row,
       archived: Boolean(archived),
+      cleared: savedRevision !== null && !row.net,
       revision: `${month}:${row.id}:${archived}:${savedRevision ?? ""}:${carriedRevision ?? ""}`,
     }));
   }
@@ -168,6 +182,47 @@ export class Payroll {
   list(month: string): PayrollRow[] {
     validateMonth(month);
     return this.rows(month);
+  }
+
+  private writeEntry(month: string, id: number, entry: ReturnType<typeof parseEntry> | null) {
+    this.db.prepare(`
+      INSERT INTO payroll_entries(author_id, month, mode, rate, hours, net, revision)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(author_id, month) DO UPDATE SET
+        mode = excluded.mode, rate = excluded.rate, hours = excluded.hours,
+        net = excluded.net, revision = excluded.revision
+    `).run(id, month, entry?.mode ?? null, entry?.rate ?? null, entry?.hours ?? null, entry?.net ?? null, randomUUID());
+  }
+
+  calculateAll(month: string, form: URLSearchParams): number {
+    validateMonth(month);
+    return this.db.transaction(() => {
+      const rows = this.rows(month);
+      if (form.get("batchRevision") !== batchRevision(rows)) {
+        throw new PayrollConflictError("Список или ставки изменились. Обновите страницу и повторите расчёт.");
+      }
+      const { hours } = workSchedule(month);
+      let count = 0;
+      for (const row of rows) {
+        if (row.archived) continue;
+        const key = `edit-${row.id}`;
+        const edited = form.has(key);
+        if (!edited && (row.net || !row.rate || row.cleared)) continue;
+        const values = edited ? new URLSearchParams(form.get(key)!) : new URLSearchParams({
+          mode: row.mode, rate: (row.rate / 100).toFixed(2), hours: String(hours),
+        });
+        try {
+          this.writeEntry(month, row.id, parseEntry(month, values));
+        } catch (error) {
+          if (error instanceof PayrollValidationError) {
+            throw new PayrollValidationError(`${row.name}. ${error.message} Расчёт отменён для всех.`);
+          }
+          throw error;
+        }
+        count++;
+      }
+      return count;
+    }).immediate();
   }
 
   save(month: string, id: number, form: URLSearchParams): void {
@@ -192,13 +247,7 @@ export class Payroll {
 
       // Retain the revision when clearing so a form from before the first save stays stale.
       const entry = action === "save" ? parseEntry(month, form) : null;
-      this.db.prepare(`
-        INSERT INTO payroll_entries(author_id, month, mode, rate, hours, net, revision)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(author_id, month) DO UPDATE SET
-          mode = excluded.mode, rate = excluded.rate, hours = excluded.hours,
-          net = excluded.net, revision = excluded.revision
-      `).run(id, month, entry?.mode ?? null, entry?.rate ?? null, entry?.hours ?? null, entry?.net ?? null, randomUUID());
+      this.writeEntry(month, id, entry);
     }).immediate();
   }
 }

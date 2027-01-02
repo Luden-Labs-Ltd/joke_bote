@@ -1,25 +1,32 @@
 import { invoiceReport, invoiceRevision, usd, wholeUsd, adjustment } from "./payroll-invoice.js";
 import { authorNameForm } from "./author-name-view.js";
-import { invoiceAmount, invoiceTotals, type PayrollRow } from "./payroll.js";
-import { monthDays, monthLabel } from "./month.js";
+import { batchRevision, workSchedule, invoiceAmount, invoiceTotals, type PayrollRow } from "./payroll.js";
+import { monthLabel } from "./month.js";
 
 type Escape = (value: string) => string;
 const money = (cents: number) => (cents / 100).toFixed(2);
 const decimal = (units: number) => units ? String(units / 100) : "";
 
 
-export function payrollView(rows: PayrollRow[], month: string, csrf: string, escape: Escape, edit?: number) {
-  const weekdays = monthDays(month).filter(date => {
-    const day = new Date(date).getUTCDay();
-    return day >= 1 && day <= 5;
-  }).length;
-  const hours = weekdays * 8;
+export function payrollView(rows: PayrollRow[], month: string, csrf: string, escape: Escape, edit?: number, calculated: string | null = null) {
+  const { weekdays, hours } = workSchedule(month);
+  const active = rows.filter(row => !row.archived);
+  const missing = active.filter(row => !row.rate).length;
   const { net, before, rounding, due, fee, surplus } = invoiceTotals(rows);
   const paid = rows.filter(row => row.net);
   const invoice = `/admin/payroll/invoice?month=${month}`;
   return `<h1>Зарплаты за ${monthLabel(month)}</h1>
   <section>
     <div class="section-heading"><h2>Расчёт в USD</h2>${net ? `<a href="${invoice}">Общий инвойс →</a>` : ""}</div>
+    ${active.length ? `<form id="calculate-all" class="pay-actions" method="post" action="/admin/payroll">
+      <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="month" value="${month}">
+      <input type="hidden" name="action" value="calculate-all"><input type="hidden" name="batchRevision" value="${batchRevision(rows)}">
+      <button data-loading-label="Рассчитываю…">Рассчитать всех</button>
+      <span>${weekdays} × 8 ч = ${hours} ч</span>
+    </form>
+    <p class="muted">Применим ставки за месяц или за час и учтём правки на странице. Сохранённые выплаты без изменений и удалённые выплаты пропустим.</p>
+    ${calculated && /^\d{1,6}$/.test(calculated) ? `<p role="status">Рассчитано сейчас: ${calculated}. Всего рассчитано: ${active.filter(row => row.net).length} из ${active.length}.</p>` : ""}
+    ${missing ? `<p class="muted">Без ставки: ${missing}. Укажите ставку в карточке сотрудника.</p>` : ""}` : ""}
     <div class="stat-line">К выплате (${paid.length})<strong>${money(net)}</strong></div>
     <div class="stat-line">До округления<strong>${usd(before)}</strong></div>
     <div class="stat-line">Округление за месяц<strong>${adjustment(rounding)}</strong></div>
@@ -60,7 +67,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
     return `${row.archived && !rows[index - 1]?.archived ? '</section><section><h2>Архив выплат</h2>' : ""}<div class="pay-row" id="pay-${row.id}">
       <details ${row.id === edit ? "open" : ""}><summary><strong>${escape(row.name)}</strong>${row.role !== null ? ` <small>${escape(row.role || "Добавлен вручную")}</small>` : ""} <small>#${row.id}</small> ${row.archived ? "(архив)" : ""}
       <small>${row.rate ? hourly ? money(row.rate) + " USD/ч" + (row.hours ? " × " + decimal(row.hours) + " ч" : "") : money(row.rate) + " USD/мес." : ""}</small>
-      <b>${row.net ? money(row.net) + " USD" : "Не рассчитано"}</b></summary>
+      <b>${row.net ? money(row.net) + " USD" : row.cleared ? "Выплата удалена" : row.rate ? "Не рассчитано" : "Нет ставки"}</b></summary>
       ${!row.archived || row.role !== null ? authorNameForm(row, month, csrf, "payroll", escape) : ""}
       ${row.archived ? "" : `<form class="filters pay-edit" method="post" action="/admin/payroll">${fields}
         <input type="hidden" name="action" value="save">
@@ -83,6 +90,16 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
 }
 
 export const payrollJs = `
+document.getElementById('calculate-all')?.addEventListener('formdata', event => {
+  document.querySelectorAll('.pay-edit').forEach(form => {
+    const { mode, rate, hours } = form.elements;
+    const initialMode = mode.querySelector('option[selected]')?.value || 'hourly';
+    if (mode.value === initialMode && rate.value === rate.defaultValue &&
+        (hours.disabled || hours.value === hours.defaultValue)) return;
+    const values = new URLSearchParams({ mode: mode.value, rate: rate.value, hours: hours.value });
+    event.formData.set('edit-' + form.elements.namedItem('id').value, values.toString());
+  });
+});
 const preview = document.getElementById('preview-report');
 if (preview) {
   const panel = document.getElementById('invoice-report');

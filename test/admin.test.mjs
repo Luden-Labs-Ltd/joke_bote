@@ -241,6 +241,10 @@ test("admin requires login and CSRF for changes", async () => {
     const id = String(store.authors()[0].id);
     const save = (patch = {}) => fetch(payroll, { method: "POST", redirect: "manual", headers,
       body: new URLSearchParams({ csrf, id, revision, month: "2025-01", action: "save", mode: "hourly", rate: "8", hours: "125", ...patch }) });
+    assert.match(formHtml, /Рассчитать всех/);
+    const batch = { action: "calculate-all", batchRevision: formHtml.match(/name="batchRevision" value="([^"]+)"/)[1] };
+    assert.equal((await save({ ...batch, csrf: "" })).status, 403);
+    assert.equal((await save(batch)).headers.get("location"), "/admin/payroll?month=2025-01&calculated=0");
     assert.equal((await save({ csrf: "" })).status, 403);
     assert.equal((await save({ month: "bad" })).status, 400);
     assert.equal((await fetch(invoice, { headers })).status, 404);
