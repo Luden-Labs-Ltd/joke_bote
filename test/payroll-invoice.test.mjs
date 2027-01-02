@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { payrollInvoice } from "../dist/payroll-invoice.js";
+import { invoiceReport, payrollInvoice } from "../dist/payroll-invoice.js";
 
 test("invoice shows one gross amount, zero tax and editable escaped billing fields", t => {
   const previous = process.env.PAYROLL_INVOICE_DEFAULTS;
@@ -23,4 +23,11 @@ test("invoice shows one gross amount, zero tax and editable escaped billing fiel
   assert.equal(print([row], true).match(/ИВАН ТЕСТОВ/g).length, 2);
   process.env.PAYROLL_INVOICE_DEFAULTS = "bad";
   assert.match(print([row], true), /INVOICE/);
+});
+
+test("customer report sums separately rounded invoices and omits payroll details", () => {
+  const rows = [{ name: "Иван Иванов", net: 100003 }, { name: "Jane Smith", net: 100003 }];
+  assert.equal(invoiceReport(rows, "2026-12", "en"),
+    "Invoices for December 2026\n\nИван Иванов: $1,111.14\nJane Smith: $1,111.14\n\nTotal due: $2,222.28");
+  assert.match(invoiceReport(rows, "2026-12", "ru"), /Итого к оплате: \$2,222\.28/);
 });

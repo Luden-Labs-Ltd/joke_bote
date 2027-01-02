@@ -1,4 +1,4 @@
-import { invoiceCss, payrollInvoice } from "./payroll-invoice.js";
+import { invoiceCss, invoiceRevision, payrollInvoice } from "./payroll-invoice.js";
 import { NameError } from "./author-names.js";
 import { authorNameForm } from "./author-name-view.js";
 import { PayrollConflictError, PayrollNotFoundError, PayrollValidationError } from "./payroll.js";
@@ -14,6 +14,7 @@ import { currentMonth, monthDays, monthLabel, selectedMonth } from "./month.js";
 import { generateProjectDraft } from "./project-description.js";
 
 type AdminConfig = { liveCosts?: () => string; invoices?: Invoices; email: string; passwordHash: string; sessionSecret: string; geminiApiKey?: string; geminiModel?: string; githubApiToken?: string };
+let preparingInvoices = false;
 const failedLogins = new Map<string, { attempts: number; until: number }>();
 
 export async function handleAdmin(request: IncomingMessage, response: ServerResponse, store: CommitStore, config: AdminConfig): Promise<boolean> {
@@ -193,6 +194,32 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
 
   if (request.method === "GET" && url.pathname === "/admin/payroll") {
     sendHtml(response, page("Зарплаты", monthPicker(month) + payrollView(store.payroll.list(month), month, csrf, escapeHtml, Number(url.searchParams.get("edit"))), true, csrf));
+    return true;
+  }
+  if (request.method === "GET" && url.pathname === "/admin/payroll/archive") {
+    if (url.searchParams.get("month") !== month) { response.writeHead(400).end(); return true; }
+    const rows = store.payroll.list(month).filter(row => row.net);
+    const failure = (status: number, message: string) => {
+      sendHtml(response, page("Инвойсы", `<h1>${message}</h1><a href="/admin/payroll?month=${month}">Вернуться к зарплатам</a>`, true, csrf), status);
+      return true;
+    };
+    if (!rows.length) return failure(404, "За этот месяц нет сохранённых выплат");
+    if (url.searchParams.get("revision") !== invoiceRevision(rows)) return failure(409, "Данные изменились. Обновите отчёт перед скачиванием");
+    if (preparingInvoices) return failure(429, "Архив уже формируется. Повторите через несколько секунд");
+    preparingInvoices = true;
+    try {
+      const { payrollArchive } = await import("./payroll-archive.js");
+      const bytes = await payrollArchive(rows, month);
+      response.writeHead(200, {
+        "Content-Type": "application/zip",
+        "Content-Disposition": `attachment; filename="Invoices-${month}.zip"`,
+        "Content-Length": bytes.length,
+      }).end(bytes);
+    } catch {
+      return failure(500, "Не удалось сформировать архив. Проверьте реквизиты и повторите попытку");
+    } finally {
+      preparingInvoices = false;
+    }
     return true;
   }
   if (request.method === "GET" && url.pathname === "/admin/payroll/invoice") {

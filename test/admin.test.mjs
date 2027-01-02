@@ -1,3 +1,4 @@
+import { unzipSync } from "fflate";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -272,12 +273,28 @@ test("admin requires login and CSRF for changes", async () => {
     assert.match(individual, /Video &lt;QA&gt; · Motion &amp; Design/);
     assert.match(individual, />222\.22 USD</);
     assert.match(await (await fetch(invoice, { headers })).text(), />1333\.33 USD</);
+    const exportPage = await (await fetch(payroll + "?month=2025-01", { headers })).text();
+    const archive = base + exportPage.match(/href="(\/admin\/payroll\/archive[^"]+)"/)[1].replaceAll("&amp;", "&");
+    assert.equal((await fetch(archive, { redirect: "manual" })).status, 303);
+    assert.equal((await fetch(archive.replace("2025-01", "bad"), { headers })).status, 400);
+    assert.equal((await fetch(archive.replace("2025-01", "2024-12"), { headers })).status, 404);
+    const download = await fetch(archive, { headers });
+    assert.equal(download.headers.get("content-type"), "application/zip");
+    assert.equal(download.headers.get("cache-control"), "no-store");
+    const files = unzipSync(new Uint8Array(await download.arrayBuffer()));
+    assert.equal(Object.keys(files).length, 2);
+    for (const [filename, bytes] of Object.entries(files)) {
+      assert.match(filename, /^Invoice (Alice|Video QA) 2025-01-\d+\.pdf$/);
+      assert.equal(Buffer.from(bytes.slice(0, 5)).toString(), "%PDF-");
+    }
+    assert.match(exportPage, /Total due: \$1,333\.33/);
     const rename = (patch = {}) => fetch(base + "/admin/people/rename", { method: "POST", redirect: "manual", headers,
       body: new URLSearchParams({ csrf, month: "2025-01", id, source: "payroll", expected: "Alice", name: "Alice <Smith>", ...patch }) });
     assert.equal((await rename({ csrf: "" })).status, 403);
     assert.equal((await rename({ name: "   " })).status, 400);
     assert.equal((await rename()).headers.get("location"), `/admin/payroll?month=2025-01&edit=${id}#pay-${id}`);
     assert.equal((await rename()).status, 409);
+    assert.equal((await fetch(archive, { headers })).status, 409);
     for (const path of [invoice, payroll + "?month=2025-01", base + "/admin/people/" + id, base + "/admin/commits", base + "/admin?month=2025-01"]) {
       const content = await (await fetch(path, { headers })).text();
       assert.match(content, /Alice &lt;Smith&gt;/);

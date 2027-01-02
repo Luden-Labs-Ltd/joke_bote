@@ -1,3 +1,4 @@
+import { invoiceReport, invoiceRevision, usd } from "./payroll-invoice.js";
 import { authorNameForm } from "./author-name-view.js";
 import { gross, type PayrollRow } from "./payroll.js";
 import { monthDays, monthLabel } from "./month.js";
@@ -16,6 +17,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
   const net = total(rows);
   const due = gross(net);
   const paid = rows.filter(row => row.net);
+  const separate = paid.reduce((sum, row) => sum + gross(row.net), 0);
   const invoice = `/admin/payroll/invoice?month=${month}`;
   return `<h1>Зарплаты за ${monthLabel(month)}</h1>
   <section>
@@ -24,6 +26,16 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
     <div class="stat-line">Удержание 10% от инвойса<strong>${money(due - net)}</strong></div>
     <div class="stat-line">К оплате заказчиком<strong>${money(due)}</strong></div>
     <p class="muted">Сумму к выплате делим на 0,9. В общем инвойсе округляем один раз по всей сумме.</p>
+    ${paid.length ? `<div class="pay-actions">
+      <a href="/admin/payroll/archive?month=${month}&amp;revision=${invoiceRevision(paid)}">Скачать все PDF в ZIP (${paid.length})</a>
+      <button type="button" id="preview-report" aria-expanded="false" aria-controls="invoice-report">Превью отчёта</button>
+    </div>
+    ${separate !== due ? `<p class="notice">Сумма отдельных инвойсов ${usd(separate)}. В каждом PDF округление выполняется отдельно.</p>` : ""}
+    <div id="invoice-report" hidden>
+      <div class="pay-actions"><label>Язык отчёта <select id="report-language"><option value="en">English</option><option value="ru">Русский</option></select></label>
+      <button type="button" id="copy-report">Скопировать</button><span role="status" id="copy-result"></span></div>
+      ${(["en", "ru"] as const).map(lang => `<textarea readonly id="report-${lang}" aria-label="Отчёт для заказчика" lang="${lang}" rows="${Math.min(paid.length + 5, 16)}" ${lang === "ru" ? "hidden" : ""}>${escape(invoiceReport(paid, month, lang))}</textarea>`).join("")}
+    </div>` : '<p class="muted">Сохраните выплату, чтобы скачать инвойсы и скопировать отчёт для заказчика.</p>'}
     ${paid.some(row => row.archived) ? '<p class="notice">В итог входят сохранённые выплаты сотрудников из архива. Проверьте их перед печатью.</p>' : ""}
   </section>
   <section><h2>Активные сотрудники</h2>
@@ -70,6 +82,35 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
 }
 
 export const payrollJs = `
+const preview = document.getElementById('preview-report');
+if (preview) {
+  const panel = document.getElementById('invoice-report');
+  const language = document.getElementById('report-language');
+  const status = document.getElementById('copy-result');
+  preview.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    preview.setAttribute('aria-expanded', String(!panel.hidden));
+    preview.textContent = panel.hidden ? 'Превью отчёта' : 'Скрыть отчёт';
+    status.textContent = '';
+  });
+  function showReport() {
+    panel.querySelectorAll('textarea').forEach(field => { field.hidden = field.lang !== language.value; });
+    status.textContent = '';
+  }
+  language.addEventListener('change', showReport);
+  window.addEventListener('pageshow', showReport);
+  document.getElementById('copy-report').addEventListener('click', async () => {
+    const field = panel.querySelector('textarea:not([hidden])');
+    try {
+      await navigator.clipboard.writeText(field.value);
+      status.textContent = 'Скопировано';
+    } catch {
+      field.focus();
+      field.select();
+      status.textContent = 'Текст выделен. Скопируйте его вручную.';
+    }
+  });
+}
 document.getElementById('print-bill')?.addEventListener('click', () => window.print());
 document.querySelectorAll('.pay-edit').forEach(form => {
   const { mode, rate, hours } = form.elements;
@@ -86,6 +127,10 @@ document.querySelectorAll('.pay-edit').forEach(form => {
 `;
 
 export const payrollCss = `
+.pay-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:14px 0}
+.pay-actions a{background:#305cb8;color:white;border-radius:8px;padding:10px 13px}
+#invoice-report textarea{width:100%;font:inherit;line-height:1.5;padding:12px;border-radius:8px;border:1px solid #94a3b888;resize:vertical}
+#invoice-report [hidden],#invoice-report[hidden]{display:none}
 .pay-add summary{cursor:pointer;font-weight:600;color:#305cb8}.pay-add label,.pay-add input{max-width:100%;min-width:0}
 @media(prefers-color-scheme:dark){.pay-add summary{color:#a9c7ff}}
 .pay-row{padding:16px 0;border-top:1px solid #94a3b844;overflow-wrap:anywhere}

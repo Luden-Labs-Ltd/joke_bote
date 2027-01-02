@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { gross, type PayrollRow } from "./payroll.js";
 
 function defaults() {
@@ -10,14 +11,37 @@ function defaults() {
   }
 }
 
-export function payrollInvoice(rows: PayrollRow[], month: string, escape: (value: string) => string, individual: boolean) {
+export const usd = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
+
+export function invoiceRevision(rows: PayrollRow[]) {
+  return createHash("sha256").update(JSON.stringify(rows.map(r => [r.id, r.name, r.net, r.revision]))).digest("hex");
+}
+
+export function invoiceReport(rows: PayrollRow[], month: string, language: "en" | "ru") {
+  const english = language === "en";
+  const period = new Intl.DateTimeFormat(english ? "en-US" : "ru-RU", {
+    month: "long", year: "numeric", timeZone: "UTC",
+  }).format(new Date(month + "-01"));
+  const total = rows.reduce((sum, row) => sum + gross(row.net), 0);
+  return [
+    english ? `Invoices for ${period}` : `Инвойсы за ${period}`, "",
+    ...rows.map(row => `${row.name.replace(/\s+/g, " ")}: ${usd(gross(row.net))}`),
+    "", `${english ? "Total due" : "Итого к оплате"}: ${usd(total)}`,
+  ].join("\n");
+}
+
+export function invoiceData(rows: PayrollRow[], month: string, individual: boolean, now = new Date()) {
   const template = defaults();
   const issuer = individual ? rows[0].name.toUpperCase() : template.issuer;
   const net = rows.reduce((sum, row) => sum + row.net, 0);
   const due = gross(net);
-  const amount = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(due / 100);
-  const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Europe/Minsk" }).format(new Date());
+  const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Europe/Minsk" }).format(now);
   const number = month.replace("-", "") + (individual ? "-" + rows[0].id : "");
+  return { template, issuer, net, due, amount: usd(due), date, number };
+}
+
+export function payrollInvoice(rows: PayrollRow[], month: string, escape: (value: string) => string, individual: boolean) {
+  const { template, issuer, net, due, amount, date, number } = invoiceData(rows, month, individual);
   const field = (label: string, value: string, css = "") =>
     `<div class="bill-field ${css}" role="textbox" aria-label="${label}" contenteditable="plaintext-only" spellcheck="false">${escape(value)}</div>`;
   return `<div class="bill-tools"><a href="/admin/payroll?month=${month}">← Зарплаты</a>
