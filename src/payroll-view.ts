@@ -1,4 +1,4 @@
-import { invoiceReport, invoiceRevision, usd } from "./payroll-invoice.js";
+import { invoiceReport, invoiceRevision, usd, wholeUsd, adjustment } from "./payroll-invoice.js";
 import { authorNameForm } from "./author-name-view.js";
 import { invoiceAmount, invoiceTotals, type PayrollRow } from "./payroll.js";
 import { monthDays, monthLabel } from "./month.js";
@@ -22,11 +22,11 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
     <div class="section-heading"><h2>Расчёт в USD</h2>${net ? `<a href="${invoice}">Общий инвойс →</a>` : ""}</div>
     <div class="stat-line">К выплате (${paid.length})<strong>${money(net)}</strong></div>
     <div class="stat-line">До округления<strong>${usd(before)}</strong></div>
-    <div class="stat-line">Округление за месяц<strong>+${usd(rounding)}</strong></div>
-    <div class="stat-line">К оплате заказчиком<strong>${usd(due)}</strong></div>
+    <div class="stat-line">Округление за месяц<strong>${adjustment(rounding)}</strong></div>
+    <div class="stat-line">К оплате заказчиком<strong>${wholeUsd(due)}</strong></div>
     <div class="stat-line">Удержание 10% от счёта<strong>${usd(fee)}</strong></div>
-    <div class="stat-line">Остаток после удержания и выплат<strong>${usd(surplus)}</strong></div>
-    <p class="muted">Каждый инвойс округляется вверх до ближайших 5 USD. В отчёте для заказчика видны только итоговые суммы.</p>
+    <div class="stat-line">${surplus < 0 ? "Не хватает после удержания" : "Остаток после удержания и выплат"}<strong>${usd(surplus)}</strong></div>
+    <p class="muted">Каждый инвойс округляется до целого доллара, от 50 центов вверх. В отчёте для заказчика видны только итоговые суммы.</p>
     ${paid.length ? `<div class="pay-actions">
       <a href="/admin/payroll/archive?month=${month}&amp;revision=${invoiceRevision(paid)}">Скачать все PDF в ZIP (${paid.length})</a>
       <button type="button" id="preview-report" aria-expanded="false" aria-controls="invoice-report">Превью отчёта</button>
@@ -76,8 +76,8 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
         <form method="post" action="/admin/payroll">${fields}<input type="hidden" name="action" value="archive">
           <button class="quiet">Убрать с выбранного месяца</button></form></details>` : ""}
       </details>
-      ${row.net ? `<div class="pay-breakdown"><small>До округления ${usd(amount.before)} · Округление +${usd(amount.rounding)}</small>
-        <a href="${invoice}&amp;id=${row.id}">Инвойс на ${usd(amount.due)} →</a></div>` : ""}
+      ${row.net ? `<div class="pay-breakdown"><small>До округления ${usd(amount.before)} · Округление ${adjustment(amount.rounding)}</small>
+        <a href="${invoice}&amp;id=${row.id}">Инвойс на ${wholeUsd(amount.due)} →</a></div>` : ""}
     </div>`;
   }).join("")}</section>`;
 }

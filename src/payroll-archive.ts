@@ -62,7 +62,7 @@ async function invoicePdf(row: PayrollRow, month: string, now: Date) {
   text(amount, 420, table + 29, 73, true, ink, false, size);
   text(amount, 494, table + 29, 73, true, ink, false, size);
   pair("Subtotal:", amount, table + 92);
-  pair("Tax (0%):", "$0.00", table + 114);
+  pair("Tax (0%):", "$0", table + 114);
   pair("Total:", amount, table + 136);
   doc.end();
   return result;

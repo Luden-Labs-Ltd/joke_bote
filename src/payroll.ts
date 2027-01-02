@@ -36,7 +36,7 @@ export function gross(net: number): number {
 
 export function invoiceAmount(net: number) {
   const before = gross(net);
-  const due = Math.ceil(before / 500) * 500;
+  const due = Math.round(before / 100) * 100;
   return { before, due, rounding: due - before };
 }
 

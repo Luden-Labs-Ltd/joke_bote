@@ -14,6 +14,9 @@ function defaults() {
 
 export const usd = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 
+export const wholeUsd = (cents: number) => "$" + (cents / 100).toLocaleString("en-US");
+export const adjustment = (cents: number) => (cents > 0 ? "+" : "") + usd(cents);
+
 export function invoiceRevision(rows: PayrollRow[]) {
   return createHash("sha256").update(JSON.stringify(rows.map(r => [r.id, r.name, r.net, invoiceAmount(r.net).due, r.revision]))).digest("hex");
 }
@@ -33,7 +36,7 @@ export function invoiceData(rows: PayrollRow[], month: string, individual: boole
   const totals = invoiceTotals(rows);
   const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Europe/Minsk" }).format(now);
   const number = month.replace("-", "") + (individual ? "-" + rows[0].id : "");
-  return { template, issuer, ...totals, amount: usd(totals.due), date, number };
+  return { template, issuer, ...totals, amount: wholeUsd(totals.due), date, number };
 }
 
 export function payrollInvoice(rows: PayrollRow[], month: string, escape: (value: string) => string, individual: boolean) {
@@ -45,9 +48,9 @@ export function payrollInvoice(rows: PayrollRow[], month: string, escape: (value
     <details><summary>Расчёт за ${month} · не печатается</summary>
       ${rows.map(row => `<div class="stat-line"><span>${escape(row.name)}${row.role ? " · " + escape(row.role) : ""}<br>${row.mode === "hourly" ? row.hours / 100 + " h × " + (row.rate / 100).toFixed(2) + " USD/h" : "За месяц"}</span><strong>${(row.net / 100).toFixed(2)} USD</strong></div>`).join("")}
       <div class="stat-line">До округления<strong>${usd(before)}</strong></div>
-      <div class="stat-line">Округление<strong>+${usd(rounding)}</strong></div>
+      <div class="stat-line">Округление<strong>${adjustment(rounding)}</strong></div>
       <div class="stat-line">Удержание 10% от счёта<strong>${usd(fee)}</strong></div>
-      <div class="stat-line">К оплате<strong>${(due / 100).toFixed(2)} USD</strong></div>
+      <div class="stat-line">К оплате<strong>${due / 100} USD</strong></div>
     </details>
     <button type="button" id="print-bill">Печать / PDF</button></div>
     <section class="bill" lang="en">
@@ -67,7 +70,7 @@ export function payrollInvoice(rows: PayrollRow[], month: string, escape: (value
       <table aria-label="Invoice items"><thead><tr><th>Item</th><th>Quantity</th><th>Rate</th><th>Amount</th></tr></thead>
         <tbody><tr><td>${field("Item", "")}</td><td>1</td><td>${amount}</td><td>${amount}</td></tr></tbody></table>
       <div class="bill-meta bill-totals"><div>Subtotal:<span>${amount}</span></div>
-        <div>Tax (0%):<span>$0.00</span></div><div>Total:<span>${amount}</span></div></div>
+        <div>Tax (0%):<span>$0</span></div><div>Total:<span>${amount}</span></div></div>
     </section>`;
 }
 
