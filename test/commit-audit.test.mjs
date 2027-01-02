@@ -212,3 +212,20 @@ test("a second scheduled tick waits three hours and skips oversized changes befo
   assert.equal((await runCommitAudit(store.audit, { ...options, now: now + 10800000 })).skipped, 1);
   assert.equal(calls, 0);
 });
+
+test("audit does not edit a private Manager Bot commit in LTD", async t => {
+  const { store } = fixture(t);
+  const repository = "Luden-Labs-Ltd/joke_bote", sha = "a".repeat(40);
+  store.upsertCommit({ repository, sha, message: "change", committedAt: new Date().toISOString(),
+    authorName: "Alice", url: "https://example.org/", summary: "Добавлено сохранение ответа.", purpose: "feature" });
+  for (const chat of [123, 456]) store.markCommitDelivered(repository, sha, chat, undefined, undefined, "refs/heads/main", 1, "Alice");
+  const edits = [];
+  let reviews = 0;
+  await runCommitAudit(store.audit, {
+    ltdCommitChatId: 123,
+    load: async () => [{ ...code[0], filename: "src/payroll.ts" }],
+    review: async () => ++reviews === 1 ? correction : { issue: "ok" },
+    edit: async (_, delivery) => edits.push(delivery.chat_id),
+  });
+  assert.deepEqual(edits, [456]);
+});

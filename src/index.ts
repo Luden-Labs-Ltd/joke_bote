@@ -1,3 +1,4 @@
+import { privateManagerCommit } from "./commit-visibility.js";
 import { runCommitAudit, reviewCommit } from "./commit-audit.js";
 import { BguDigest, bguConfig } from "./bgu.js";
 import { readBgu } from "./bgu-plane.js";
@@ -49,6 +50,7 @@ const meetingSummaryChatIds = parseChatIds(process.env.MEETING_SUMMARY_CHAT_IDS)
 const dailySummaryChatIds = parseChatIds(process.env.DAILY_SUMMARY_CHAT_IDS ?? process.env.MEETING_SUMMARY_CHAT_IDS);
 const githubWebhookSecret = process.env.GITHUB_WEBHOOK_SECRET?.trim();
 const githubCommitChatIds = parseChatIds(process.env.GITHUB_COMMIT_CHAT_IDS);
+const ltdCommitChatId = Number(process.env.LTD_COMMITS_CHAT_ID) || (githubCommitChatIds.size === 1 ? [...githubCommitChatIds][0] : undefined);
 const githubApiToken = process.env.GITHUB_API_TOKEN?.trim();
 const githubOrganization = process.env.GITHUB_ORGANIZATION?.trim() || "Luden-Labs-Ltd";
 const adminEmail = process.env.ADMIN_EMAIL?.trim() || "";
@@ -459,6 +461,7 @@ async function initializeManagerBot(): Promise<void> {
     const check = async () => {
       try {
         const counts = await runCommitAudit(commitStore.audit, {
+          ltdCommitChatId,
           load: async (repo, sha) => (await getGitHubCommitDetails(repo, sha)).files,
           review: (item, diff, advice) => reviewCommit(geminiApiKey, githubCommitModel, item, diff, advice),
           edit: async (item, delivery, correction) => {
@@ -721,6 +724,8 @@ async function announceGitHubPush(payload: GitHubPushPayload): Promise<void> {
       ?? (commit.author.username || commit.author.name || payload.sender.login);
     return {
       sha: commit.id,
+      excludedChatId: privateManagerCommit(payload.repository.full_name, apiFilesComplete ? details.files : undefined,
+        commit.message, analysis.summary, ...(webhookFiles ?? []).map(file => file.filename)) ? ltdCommitChatId : undefined,
       author,
       patchHash: apiFilesComplete ? commitPatchHash(details.files) : undefined,
       text: renderCommitMessage(payload.repository.full_name, author, `${payload.repository.html_url}/commit/${commit.id}`, analysis),

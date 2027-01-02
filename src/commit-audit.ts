@@ -1,3 +1,4 @@
+import { privateManagerCommit } from "./commit-visibility.js";
 import type Database from "better-sqlite3";
 import { fileKind, formatCodeDiff, formatQaRuntimeDiff, hasUnavailableCodeDiff } from "./commit-kind.js";
 import {
@@ -21,6 +22,7 @@ type Delivery = { chat_id: number; message_id: number; author: string };
 type File = { filename: string; patch?: string };
 type Verdict = { issue: string; summary?: string; purpose?: string; evidence?: string };
 type Options = {
+  ltdCommitChatId?: number;
   now?: number;
   load: (repo: string, sha: string) => Promise<File[] | undefined>;
   review: (item: Item, diff: string, advice: string) => Promise<Verdict>;
@@ -167,7 +169,9 @@ export async function runCommitAudit(store: CommitAuditStore, options: Options) 
       }
       counts.corrected++;
       let failed = false;
+      const privateChange = privateManagerCommit(item.repository, files, item.summary, correction.summary);
       for (const delivery of store.messages(item)) {
+        if (privateChange && delivery.chat_id === options.ltdCommitChatId) continue;
         try {
           await options.edit(item, delivery, correction);
           counts.edited++;

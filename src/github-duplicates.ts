@@ -111,7 +111,7 @@ export async function deliverGitHubCommitMessages(input: {
   ref?: string;
   token?: string;
   chatIds: number[];
-  messages: { sha: string; text: string; author?: string; patchHash?: string; mergeTreeSha?: string; parentShas?: string[] }[];
+  messages: { sha: string; text: string; excludedChatId?: number; author?: string; patchHash?: string; mergeTreeSha?: string; parentShas?: string[] }[];
   wasDelivered: (sha: string, chatId: number) => boolean;
   wasTreeDelivered: (treeSha: string, chatId: number) => boolean;
   wasPatchDelivered: (hash: string, chatId: number) => boolean;
@@ -125,7 +125,7 @@ export async function deliverGitHubCommitMessages(input: {
     // marked as delivered before duplicate detection runs.
     for (const item of input.messages) {
       try {
-        if (input.wasDelivered(item.sha, chatId)) continue;
+        if (item.excludedChatId === chatId || input.wasDelivered(item.sha, chatId)) continue;
         if (item.patchHash && input.wasPatchDelivered(item.patchHash, chatId)) continue;
         const skip = await isPreviouslyDeliveredPullRequestMerge({
           repository: input.repository,
