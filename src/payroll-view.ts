@@ -51,7 +51,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
       <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="month" value="${month}">
       <input type="hidden" name="action" value="add">
       <label>Имя сотрудника<input name="name" required maxlength="100"></label>
-      <label>Роль (необязательно)<input name="role" maxlength="100" placeholder="Например, дизайнер"></label>
+      <label>Специализация (необязательно)<input name="role" maxlength="100" placeholder="Например, дизайнер"></label>
       <button>Добавить</button>
     </form>
   </details>
@@ -68,7 +68,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
       <details ${row.id === edit ? "open" : ""}><summary><strong>${escape(row.name)}</strong>${row.role !== null ? ` <small>${escape(row.role || "Добавлен вручную")}</small>` : ""} <small>#${row.id}</small> ${row.archived ? "(архив)" : ""}
       <small>${row.rate ? hourly ? money(row.rate) + " USD/ч" + (row.hours ? " × " + decimal(row.hours) + " ч" : "") : money(row.rate) + " USD/мес." : ""}</small>
       <b>${row.net ? money(row.net) + " USD" : row.cleared ? "Выплата удалена" : row.rate ? "Не рассчитано" : "Нет ставки"}</b></summary>
-      ${!row.archived || row.role !== null ? authorNameForm(row, month, csrf, "payroll", escape) : ""}
+      ${!row.archived || row.manual ? authorNameForm(row, month, csrf, "payroll", escape) : ""}
       ${row.archived ? "" : `<form class="filters pay-edit" method="post" action="/admin/payroll">${fields}
         <input type="hidden" name="action" value="save">
         <label>Оплата<select name="mode"><option value="hourly">Почасовая</option><option value="fixed" ${hourly ? "" : "selected"}>За месяц</option></select></label>
@@ -78,7 +78,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
       ${row.net ? `<form method="post" action="/admin/payroll" class="filters">${fields}
         <input type="hidden" name="action" value="clear">
         <label><input type="checkbox" required> Убрать выплату за ${month}</label><button class="quiet">Удалить</button></form>` : ""}
-      ${row.role !== null && !row.archived ? `<details><summary>Убрать из активных</summary>
+      ${row.manual && !row.archived ? `<details><summary>Убрать из активных</summary>
         <p>С ${month} сотрудник больше не будет в активном списке. Сохранённые выплаты останутся в расчётах.</p>
         <form method="post" action="/admin/payroll">${fields}<input type="hidden" name="action" value="archive">
           <button class="quiet">Убрать с выбранного месяца</button></form></details>` : ""}

@@ -1,4 +1,4 @@
-import { renameAuthor } from "./author-names.js";
+import { renameAuthor, type SpecialtyEdit } from "./author-names.js";
 import { Payroll } from "./payroll.js";
 import { CommitAuditStore } from "./commit-audit.js";
 import Database from "better-sqlite3";
@@ -334,8 +334,12 @@ export class CommitStore {
     }).map(({ repository, sha }) => ({ repository, sha }));
   }
 
-  renameAuthor(id: number, expectedName: string, name: string): void {
-    renameAuthor(this.db, id, expectedName, name);
+  renameAuthor(id: number, expectedName: string, name: string, specialty?: SpecialtyEdit): void {
+    renameAuthor(this.db, id, expectedName, name, specialty);
+  }
+
+  authorSpecialty(id: number): string | null {
+    return this.db.prepare("SELECT role FROM author_specialties WHERE author_id = ?").pluck().get(id) as string | undefined ?? null;
   }
 
   commitDisplayName(repository: string, sha: string): string | undefined {

@@ -109,3 +109,33 @@ test("renames manual employees while keeping payouts and enforcing duplicates by
   assert.notEqual(otherRole, id);
   assert.deepEqual(store.authors(month), []);
 });
+
+test("specialties persist without turning GitHub authors into manual staff or overriding names", t => {
+  const { store, path } = open(t);
+  insert(store, firstSha, "Alice", "alice");
+  const { id } = profile(store, "alice");
+  store.renameAuthor(id, "Alice", "Alice", { expected: "", value: " QA   Engineer " });
+  const reopened = new CommitStore(path);
+  const row = payrollRow(reopened, id);
+  assert.equal(row.role, "QA Engineer");
+  assert.equal(row.manual, false);
+  assert.equal(profile(reopened, "alice").id, id);
+  assert.equal(reopened.commitDisplayName(repository, firstSha), undefined);
+  assert.throws(() => reopened.payroll.save(month, id, new URLSearchParams({ action: "archive", revision: row.revision })), /вручную/);
+  assert.throws(() => store.renameAuthor(id, "Alice", "Other", { expected: "", value: "Dev" }), { statusCode: 409 });
+  assert.throws(() => store.renameAuthor(id, "Alice", "Other", { expected: row.role, value: "x".repeat(101) }), { statusCode: 400 });
+  store.renameAuthor(id, "Alice", "Alice", { expected: row.role, value: "" });
+  assert.equal(payrollRow(store, id).role, null);
+});
+
+test("manual specialization changes apply across months and preserve duplicate protection", t => {
+  const { store } = open(t);
+  const id = store.payroll.addPerson(month, "Alex", "Design");
+  store.payroll.addPerson(month, "Alex", "QA");
+  const edit = value => store.renameAuthor(id, "Alex", "Alex", { expected: "Design", value });
+  assert.throws(() => edit("qa"), { statusCode: 409 });
+  edit("Video");
+  assert.equal(store.payroll.list("2025-02").find(row => row.id === id).role, "Video");
+  assert.throws(() => store.payroll.addPerson(month, "Alex", "Video"), PayrollConflictError);
+  store.payroll.addPerson(month, "Alex", "Design");
+});

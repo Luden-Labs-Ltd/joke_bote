@@ -298,6 +298,11 @@ test("admin requires login and CSRF for changes", async () => {
       body: new URLSearchParams({ csrf, month: "2025-01", id, source: "payroll", expected: "Alice", name: "Alice <Smith>", ...patch }) });
     assert.equal((await rename({ csrf: "" })).status, 403);
     assert.equal((await rename({ name: "   " })).status, 400);
+    assert.equal((await rename({ name: "Alice", expectedRole: "", role: "QA <Team>" })).status, 303);
+    assert.equal((await fetch(archive, { headers })).status, 409);
+    for (const path of [payroll + "?month=2025-01", base + "/admin/people/" + id]) {
+      assert.match(await (await fetch(path, { headers })).text(), /name="role" value="QA &lt;Team&gt;"/);
+    }
     assert.equal((await rename()).headers.get("location"), `/admin/payroll?month=2025-01&edit=${id}#pay-${id}`);
     assert.equal((await rename()).status, 409);
     assert.equal((await fetch(archive, { headers })).status, 409);

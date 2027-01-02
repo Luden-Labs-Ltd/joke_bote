@@ -84,7 +84,8 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
     try {
       if (url.pathname === "/admin/people/rename") {
         if (form.get("month") !== postMonth) throw new NameError("Проверьте месяц.");
-        store.renameAuthor(id, form.get("expected") ?? "", form.get("name") ?? "");
+        store.renameAuthor(id, form.get("expected") ?? "", form.get("name") ?? "",
+          form.has("role") ? { expected: form.get("expectedRole") ?? "", value: form.get("role") ?? "" } : undefined);
         redirect(response, form.get("source") === "payroll"
           ? `/admin/payroll?month=${postMonth}&edit=${id}#pay-${id}`
           : `/admin/people/${id}?month=${postMonth}`);
@@ -181,7 +182,7 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
       if (url.pathname === "/admin/people/rename") {
         const reason = error instanceof NameError ? error.message : "Повторите попытку позже.";
         const back = form.get("source") === "payroll" ? "payroll" : "people";
-        sendHtml(response, page("Ошибка", `<h1>Не удалось изменить имя</h1><p>${escapeHtml(reason)}</p>
+        sendHtml(response, page("Ошибка", `<h1>Не удалось сохранить профиль</h1><p>${escapeHtml(reason)}</p>
           <a href="/admin/${back}?month=${postMonth}">Вернуться к списку</a>`, true, csrf), error instanceof NameError ? error.statusCode : 500);
         return true;
       }
@@ -318,7 +319,7 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
     const recentDays = monthDays(month).map((day) => ({ day, commits: days.get(day) ?? 0 }));
     const max = Math.max(1, ...recentDays.map((row) => row.commits));
     const loading = store.repositories().some((repo) => repo.status !== "complete");
-    const content = `<a class="back-link" href="/admin/people?month=${month}">← Все сотрудники</a><form class="month-picker" method="get"><label for="month">Месяц</label><input id="month" name="month" type="month" min="2020-01" max="${currentMonth()}" value="${month}"><button>Показать</button></form><h1>${escapeHtml(author.name)}</h1>${authorNameForm(author, month, csrf, "profile", escapeHtml)}<p class="muted">Активный день = день с подтверждённым изменением продукта. Тесты, документация и коммиты без проверенного типа не учитываются.</p>
+    const content = `<a class="back-link" href="/admin/people?month=${month}">← Все сотрудники</a><form class="month-picker" method="get"><label for="month">Месяц</label><input id="month" name="month" type="month" min="2020-01" max="${currentMonth()}" value="${month}"><button>Показать</button></form><h1>${escapeHtml(author.name)}</h1>${authorNameForm({ ...author, role: store.authorSpecialty(id) }, month, csrf, "profile", escapeHtml)}<p class="muted">Активный день = день с подтверждённым изменением продукта. Тесты, документация и коммиты без проверенного типа не учитываются.</p>
       ${loading ? '<p class="notice">История ещё загружается. Цифры могут увеличиться.</p>' : ""}
       <div class="cards profile-cards"><article><span>Изменений продукта · ${escapeHtml(label)}</span><strong>${author.month_commits}</strong></article><article><span>Активных дней</span><strong>${activity.activeDays}</strong></article><article><span>Месяц</span><strong class="month-card-label">${escapeHtml(label)}</strong></article><article><span>Репозиториев · ${escapeHtml(label)}</span><strong>${activity.repositoryCount}</strong></article></div>
       <section><div class="activity-heading"><div><h2>Изменения по дням · ${escapeHtml(label)}</h2><small>Даты и время — Минск</small></div><div class="last-commit"><span>Последнее изменение</span><strong>${date(author.last_commit)}</strong></div></div>

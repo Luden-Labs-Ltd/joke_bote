@@ -6,6 +6,7 @@ import { monthDays, nextMonth, selectedMonth } from "./month.js";
 export type PayrollRow = {
   id: number;
   name: string;
+  manual: boolean;
   archived: boolean;
   cleared: boolean;
   role: string | null;
@@ -94,7 +95,8 @@ function parseEntry(month: string, form: URLSearchParams): Pick<PayrollRow, "mod
   return { mode, rate, hours, net };
 }
 
-type PayrollRecord = Omit<PayrollRow, "archived" | "cleared" | "revision"> & {
+type PayrollRecord = Omit<PayrollRow, "manual" | "archived" | "cleared" | "revision"> & {
+  manual: 0 | 1;
   archived: 0 | 1;
   savedRevision: string | null;
   carriedRevision: string | null;
@@ -148,13 +150,14 @@ export class Payroll {
         FROM product_commits c JOIN authors profile ON profile.id = c.author_id
         WHERE date(c.committed_at, '+3 hours') >= @start AND date(c.committed_at, '+3 hours') < @end
       ), roster AS (
-        SELECT a.id, a.commit_name AS name, p.role,
+        SELECT a.id, a.commit_name AS name, COALESCE(p.role, s.role) AS role, p.author_id IS NOT NULL AS manual,
           CASE WHEN p.author_id IS NOT NULL THEN p.start_month > @month OR (p.end_month IS NOT NULL AND p.end_month <= @month)
             ELSE a.hidden != 0 OR a.merged_into IS NOT NULL OR active.id IS NULL END AS archived
         FROM named_authors a LEFT JOIN active ON active.id = a.id
         LEFT JOIN payroll_people p ON p.author_id = a.id
+        LEFT JOIN author_specialties s ON s.author_id = a.id
       )
-      SELECT a.id, a.name, a.role, a.archived,
+      SELECT a.id, a.name, a.role, a.manual, a.archived,
         COALESCE(saved.mode, carry.mode, 'hourly') AS mode,
         COALESCE(saved.rate, carry.rate, 0) AS rate,
         COALESCE(saved.hours, 0) AS hours, COALESCE(saved.net, 0) AS net,
@@ -173,6 +176,7 @@ export class Payroll {
 
     return records.map(({ archived, savedRevision, carriedRevision, ...row }) => ({
       ...row,
+      manual: Boolean(row.manual),
       archived: Boolean(archived),
       cleared: savedRevision !== null && !row.net,
       revision: `${month}:${row.id}:${archived}:${savedRevision ?? ""}:${carriedRevision ?? ""}`,
@@ -238,7 +242,7 @@ export class Payroll {
       if (!row) throw new PayrollNotFoundError("Сотрудник не найден за выбранный месяц.");
       if (row.revision !== revision) throw new PayrollConflictError("Выплата изменилась. Обновите страницу и повторите действие.");
       if (action === "archive") {
-        if (row.role === null || row.archived) throw new PayrollValidationError("Можно убрать только добавленного вручную сотрудника.");
+        if (!row.manual || row.archived) throw new PayrollValidationError("Можно убрать только добавленного вручную сотрудника.");
         this.db.prepare("UPDATE payroll_people SET end_month = ? WHERE author_id = ?").run(month, id);
         return;
       }

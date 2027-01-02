@@ -18,7 +18,7 @@ export const wholeUsd = (cents: number) => "$" + (cents / 100).toLocaleString("e
 export const adjustment = (cents: number) => (cents > 0 ? "+" : "") + usd(cents);
 
 export function invoiceRevision(rows: PayrollRow[]) {
-  return createHash("sha256").update(JSON.stringify(rows.map(r => [r.id, r.name, r.net, invoiceAmount(r.net).due, r.revision]))).digest("hex");
+  return createHash("sha256").update(JSON.stringify(rows.map(r => [r.id, r.name, r.role, r.net, invoiceAmount(r.net).due, r.revision]))).digest("hex");
 }
 
 export function invoiceReport(rows: PayrollRow[], month: string) {
