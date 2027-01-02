@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
-import { monthDays, selectedMonth } from "./month.js";
+import { monthDays, nextMonth, selectedMonth } from "./month.js";
 
 export type PayrollRow = {
   id: number;
@@ -82,23 +82,29 @@ export class Payroll {
   }
 
   private rows(month: string, id?: number): PayrollRow[] {
+    const params = { month, start: `${month}-01`, end: `${nextMonth(month)}-01` };
     const records = this.db.prepare(`
-      SELECT a.id, a.name, (a.hidden != 0 OR a.merged_into IS NOT NULL) AS archived,
+      WITH active AS (
+        SELECT DISTINCT COALESCE(profile.merged_into, profile.id) AS id
+        FROM product_commits c JOIN authors profile ON profile.id = c.author_id
+        WHERE date(c.committed_at, '+3 hours') >= @start AND date(c.committed_at, '+3 hours') < @end
+      )
+      SELECT a.id, a.name, (a.hidden != 0 OR a.merged_into IS NOT NULL OR active.id IS NULL) AS archived,
         COALESCE(saved.mode, carry.mode, 'hourly') AS mode,
         COALESCE(saved.rate, carry.rate, 0) AS rate,
         COALESCE(saved.hours, 0) AS hours, COALESCE(saved.net, 0) AS net,
         saved.revision AS savedRevision, carry.revision AS carriedRevision
-      FROM authors a
+      FROM authors a LEFT JOIN active ON active.id = a.id
       LEFT JOIN payroll_entries saved ON saved.author_id = a.id AND saved.month = @month
       LEFT JOIN payroll_entries carry ON saved.net IS NULL AND carry.author_id = a.id AND carry.month = (
         SELECT prior.month FROM payroll_entries prior
         WHERE prior.author_id = a.id AND prior.month < @month AND prior.net IS NOT NULL
         ORDER BY prior.month DESC LIMIT 1
       )
-      WHERE ((a.hidden = 0 AND a.merged_into IS NULL) OR saved.net IS NOT NULL)
+      WHERE ((a.hidden = 0 AND a.merged_into IS NULL AND active.id IS NOT NULL) OR saved.net IS NOT NULL)
       ${id === undefined ? "" : "AND a.id = @id"}
       ORDER BY archived, a.name COLLATE NOCASE, a.id
-    `).all(id === undefined ? { month } : { month, id }) as PayrollRecord[];
+    `).all(id === undefined ? params : { ...params, id }) as PayrollRecord[];
 
     return records.map(({ archived, savedRevision, carriedRevision, ...row }) => ({
       ...row,

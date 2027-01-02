@@ -17,7 +17,10 @@ function createAuthors(db) {
       id INTEGER PRIMARY KEY, name TEXT NOT NULL,
       hidden INTEGER NOT NULL DEFAULT 0, merged_into INTEGER REFERENCES authors(id)
     );
+    CREATE TABLE product_commits(author_id INTEGER, committed_at TEXT);
     INSERT INTO authors(id, name) VALUES (1, 'Alice'), (2, 'Bob'), (3, 'Charlie'), (4, 'Dana');
+    INSERT INTO product_commits SELECT id, month || '-15T12:00:00Z' FROM authors CROSS JOIN
+      (SELECT '2024-12' month UNION ALL SELECT '2025-01' UNION ALL SELECT '2025-02' UNION ALL SELECT '2025-03');
   `);
 }
 
@@ -133,4 +136,19 @@ test("validates months, modes, decimal precision, positive net and actual month 
   }
   payroll.save(february, 1, form(payroll, february, { rate: ",50", hours: "672" }));
   assert.deepEqual(amounts(row(payroll, february)), { mode: "hourly", rate: 50, hours: 67200, net: 33600 });
+});
+
+test("activity uses Minsk month boundaries and includes merged profiles only through their root", t => {
+  const { db, payroll } = open(t);
+  const stale = form(payroll, january);
+  db.exec(`DELETE FROM product_commits;
+    UPDATE authors SET merged_into = 2, hidden = 1 WHERE id = 3;
+    INSERT INTO product_commits VALUES (1, '2024-12-31T20:59:59Z'), (3, '2024-12-31T21:00:00Z'),
+      (3, '2025-01-05T12:00:00Z'), (4, '2025-01-31T21:00:00Z');`);
+  assert.deepEqual(payroll.list(january).map(r => r.id), [2]);
+  assert.deepEqual(payroll.list(february).map(r => r.id), [4]);
+  assert.throws(() => payroll.save(january, 1, stale), PayrollNotFoundError);
+  payroll.save(january, 2, form(payroll, january, {}, 2));
+  db.exec("DELETE FROM product_commits");
+  assert.equal(row(payroll, january, 2).archived, true);
 });

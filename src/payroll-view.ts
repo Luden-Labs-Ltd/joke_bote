@@ -1,5 +1,5 @@
 import { gross, type PayrollRow } from "./payroll.js";
-import { monthLabel } from "./month.js";
+import { monthDays, monthLabel } from "./month.js";
 
 type Escape = (value: string) => string;
 const money = (cents: number) => (cents / 100).toFixed(2);
@@ -7,6 +7,11 @@ const decimal = (units: number) => units ? String(units / 100) : "";
 const total = (rows: PayrollRow[]) => rows.reduce((sum, row) => sum + row.net, 0);
 
 export function payrollView(rows: PayrollRow[], month: string, csrf: string, escape: Escape) {
+  const weekdays = monthDays(month).filter(date => {
+    const day = new Date(date).getUTCDay();
+    return day >= 1 && day <= 5;
+  }).length;
+  const hours = weekdays * 8;
   const net = total(rows);
   const due = gross(net);
   const paid = rows.filter(row => row.net);
@@ -18,15 +23,18 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
     <div class="stat-line">Удержание 10% от инвойса<strong>${money(due - net)}</strong></div>
     <div class="stat-line">К оплате заказчиком<strong>${money(due)}</strong></div>
     <p class="muted">Сумму к выплате делим на 0,9. В общем инвойсе округляем один раз по всей сумме.</p>
-    ${paid.some(row => row.archived) ? '<p class="notice">В итог входят сохранённые выплаты скрытых или объединённых сотрудников. Проверьте их перед печатью.</p>' : ""}
+    ${paid.some(row => row.archived) ? '<p class="notice">В итог входят сохранённые выплаты сотрудников из архива. Проверьте их перед печатью.</p>' : ""}
   </section>
-  <section><h2>Сотрудники</h2>
-  <p class="muted">Откройте сотрудника и сохраните расчёт за месяц. Ставка из прошлого периода подставляется автоматически. В инвойс попадут только сохранённые выплаты.</p>
-  ${rows.map(row => {
+  <section><h2>Активные сотрудники</h2>
+  <p><strong>Рабочие дни · ${weekdays} × 8 ч = ${hours} ч</strong></p>
+  <p class="muted">Считаем весь месяц с понедельника по пятницу без вычета праздников. Часы можно изменить вручную.</p>
+  <p class="muted">Здесь сотрудники с изменениями продукта за месяц, как в «Обзоре». В инвойс входят только сохранённые выплаты.</p>
+  ${rows.some(row => !row.archived) ? "" : "<p>В этом месяце пока нет активных сотрудников.</p>"}
+  ${rows.map((row, index) => {
     const hourly = row.mode === "hourly";
     const fields = `<input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="month" value="${month}">
       <input type="hidden" name="id" value="${row.id}"><input type="hidden" name="revision" value="${escape(row.revision)}">`;
-    return `<div class="pay-row" id="pay-${row.id}">
+    return `${row.archived && !rows[index - 1]?.archived ? '</section><section><h2>Архив выплат</h2>' : ""}<div class="pay-row" id="pay-${row.id}">
       <details><summary><strong>${escape(row.name)}</strong> <small>#${row.id}</small> ${row.archived ? "(архив)" : ""}
       <small>${row.rate ? hourly ? money(row.rate) + " USD/ч" + (row.hours ? " × " + decimal(row.hours) + " ч" : "") : money(row.rate) + " USD/мес." : ""}</small>
       <b>${row.net ? money(row.net) + " USD" : "Не рассчитано"}</b></summary>
@@ -34,7 +42,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
         <input type="hidden" name="action" value="save">
         <label>Оплата<select name="mode"><option value="hourly">Почасовая</option><option value="fixed" ${hourly ? "" : "selected"}>За месяц</option></select></label>
         <label><span>${hourly ? "Ставка за час" : "Сумма за месяц"}, USD</span><input name="rate" inputmode="decimal" value="${decimal(row.rate)}" required></label>
-        <label ${hourly ? "" : 'style="display:none"'}>Часы за месяц<input name="hours" inputmode="decimal" value="${decimal(row.hours)}" ${hourly ? "required" : "disabled"}></label>
+        <label ${hourly ? "" : 'style="display:none"'}>Часы за месяц<input name="hours" inputmode="decimal" value="${decimal(row.hours) || hours}" ${hourly ? "required" : "disabled"}></label>
         <button>Сохранить</button></form>`}
       ${row.net ? `<form method="post" action="/admin/payroll" class="filters">${fields}
         <input type="hidden" name="action" value="clear">
@@ -42,7 +50,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
       </details>
       ${row.net ? `<a href="${invoice}&amp;id=${row.id}">Инвойс на ${money(gross(row.net))} USD →</a>` : ""}
     </div>`;
-  }).join("") || "<p>Пока нет сотрудников.</p>"}</section>`;
+  }).join("")}</section>`;
 }
 
 export function payrollInvoice(rows: PayrollRow[], month: string, escape: Escape) {

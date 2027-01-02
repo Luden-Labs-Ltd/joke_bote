@@ -206,7 +206,7 @@ test("admin requires login and CSRF for changes", async () => {
   const salt = randomBytes(16);
   const config = { email: "admin@example.com", passwordHash: `${salt.toString("hex")}:${scryptSync("test-password", salt, 64).toString("hex")}`, sessionSecret: randomBytes(32).toString("hex") };
   const store = new CommitStore(join(folder, "commits.sqlite"));
-  store.upsertCommit({ purpose: "feature", repository: "Luden-Labs-Ltd/app", sha: "c".repeat(40), message: "A commit", committedAt: new Date().toISOString(), authorName: "Alice", authorLogin: "alice", url: "https://github.com/Luden-Labs-Ltd/app/commit/c" });
+  store.upsertCommit({ purpose: "feature", repository: "Luden-Labs-Ltd/app", sha: "c".repeat(40), message: "A commit", committedAt: "2025-01-02T12:00:00Z", authorName: "Alice", authorLogin: "alice", url: "https://github.com/Luden-Labs-Ltd/app/commit/c" });
   const server = createServer((request, response) => { void handleAdmin(request, response, store, config); });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -231,6 +231,11 @@ test("admin requires login and CSRF for changes", async () => {
     assert.equal(payrollPage.headers.get("cache-control"), "no-store");
     const formHtml = await payrollPage.text();
     assert.match(formHtml, /Alice/);
+    assert.match(formHtml, /23 × 8 ч = 184 ч/);
+    assert.match(formHtml, /name="hours" inputmode="decimal" value="184"/);
+    const inactive = await (await fetch(payroll + "?month=2025-02", { headers })).text();
+    assert.doesNotMatch(inactive, /Alice/);
+    assert.match(inactive, /20 × 8 ч = 160 ч/);
     const revision = formHtml.match(/name="revision" value="([^"]*)"/)[1];
     const id = String(store.authors()[0].id);
     const save = (patch = {}) => fetch(payroll, { method: "POST", redirect: "manual", headers,
@@ -239,6 +244,8 @@ test("admin requires login and CSRF for changes", async () => {
     assert.equal((await save({ month: "bad" })).status, 400);
     assert.equal((await fetch(invoice, { headers })).status, 404);
     assert.equal((await save()).status, 303);
+    const saved = await (await fetch(payroll + "?month=2025-01", { headers })).text();
+    assert.match(saved, /name="hours" inputmode="decimal" value="125"/);
     assert.equal((await save({ rate: "16" })).status, 409);
     assert.equal((await fetch(invoice + "&id=999", { headers })).status, 404);
     for (const path of [invoice, invoice + "&id=" + id]) {
