@@ -253,8 +253,8 @@ test("admin requires login and CSRF for changes", async () => {
       const bill = await (await fetch(path, { headers })).text();
       assert.match(bill, /125 h × 8.00 USD/);
       assert.match(bill, />1000\.00 USD</);
-      assert.match(bill, />111\.11 USD</);
-      assert.match(bill, />1111\.11 USD</);
+      assert.match(bill, /Округление<strong>\+\$3\.89</);
+      assert.match(bill, />1115\.00 USD</);
     }
     const add = { action: "add", name: "Video <QA>", role: "Motion & Design" };
     assert.equal((await save({ ...add, csrf: "" })).status, 403);
@@ -271,8 +271,8 @@ test("admin requires login and CSRF for changes", async () => {
     assert.equal((await save({ id: String(manualId), revision: manual.revision, mode: "fixed", rate: "200" })).status, 303);
     const individual = await (await fetch(invoice + "&id=" + manualId, { headers })).text();
     assert.match(individual, /Video &lt;QA&gt; · Motion &amp; Design/);
-    assert.match(individual, />222\.22 USD</);
-    assert.match(await (await fetch(invoice, { headers })).text(), />1333\.33 USD</);
+    assert.match(individual, />225\.00 USD</);
+    assert.match(await (await fetch(invoice, { headers })).text(), />1340\.00 USD</);
     const exportPage = await (await fetch(payroll + "?month=2025-01", { headers })).text();
     const archive = base + exportPage.match(/href="(\/admin\/payroll\/archive[^"]+)"/)[1].replaceAll("&amp;", "&");
     assert.equal((await fetch(archive, { redirect: "manual" })).status, 303);
@@ -287,7 +287,9 @@ test("admin requires login and CSRF for changes", async () => {
       assert.match(filename, /^Invoice (Alice|Video QA) 2025-01-\d+\.pdf$/);
       assert.equal(Buffer.from(bytes.slice(0, 5)).toString(), "%PDF-");
     }
-    assert.match(exportPage, /Total due: \$1,333\.33/);
+    assert.match(exportPage, /Итого к оплате: \$1\s340/);
+    assert.doesNotMatch(exportPage, /report-language|Invoices for/);
+    assert.match(exportPage, /Округление за месяц<strong>\+\$6\.67/);
     const rename = (patch = {}) => fetch(base + "/admin/people/rename", { method: "POST", redirect: "manual", headers,
       body: new URLSearchParams({ csrf, month: "2025-01", id, source: "payroll", expected: "Alice", name: "Alice <Smith>", ...patch }) });
     assert.equal((await rename({ csrf: "" })).status, 403);

@@ -1,12 +1,12 @@
 import { invoiceReport, invoiceRevision, usd } from "./payroll-invoice.js";
 import { authorNameForm } from "./author-name-view.js";
-import { gross, type PayrollRow } from "./payroll.js";
+import { invoiceAmount, invoiceTotals, type PayrollRow } from "./payroll.js";
 import { monthDays, monthLabel } from "./month.js";
 
 type Escape = (value: string) => string;
 const money = (cents: number) => (cents / 100).toFixed(2);
 const decimal = (units: number) => units ? String(units / 100) : "";
-const total = (rows: PayrollRow[]) => rows.reduce((sum, row) => sum + row.net, 0);
+
 
 export function payrollView(rows: PayrollRow[], month: string, csrf: string, escape: Escape, edit?: number) {
   const weekdays = monthDays(month).filter(date => {
@@ -14,27 +14,26 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
     return day >= 1 && day <= 5;
   }).length;
   const hours = weekdays * 8;
-  const net = total(rows);
-  const due = gross(net);
+  const { net, before, rounding, due, fee, surplus } = invoiceTotals(rows);
   const paid = rows.filter(row => row.net);
-  const separate = paid.reduce((sum, row) => sum + gross(row.net), 0);
   const invoice = `/admin/payroll/invoice?month=${month}`;
   return `<h1>Зарплаты за ${monthLabel(month)}</h1>
   <section>
     <div class="section-heading"><h2>Расчёт в USD</h2>${net ? `<a href="${invoice}">Общий инвойс →</a>` : ""}</div>
     <div class="stat-line">К выплате (${paid.length})<strong>${money(net)}</strong></div>
-    <div class="stat-line">Удержание 10% от инвойса<strong>${money(due - net)}</strong></div>
-    <div class="stat-line">К оплате заказчиком<strong>${money(due)}</strong></div>
-    <p class="muted">Сумму к выплате делим на 0,9. В общем инвойсе округляем один раз по всей сумме.</p>
+    <div class="stat-line">До округления<strong>${usd(before)}</strong></div>
+    <div class="stat-line">Округление за месяц<strong>+${usd(rounding)}</strong></div>
+    <div class="stat-line">К оплате заказчиком<strong>${usd(due)}</strong></div>
+    <div class="stat-line">Удержание 10% от счёта<strong>${usd(fee)}</strong></div>
+    <div class="stat-line">Остаток после удержания и выплат<strong>${usd(surplus)}</strong></div>
+    <p class="muted">Каждый инвойс округляется вверх до ближайших 5 USD. В отчёте для заказчика видны только итоговые суммы.</p>
     ${paid.length ? `<div class="pay-actions">
       <a href="/admin/payroll/archive?month=${month}&amp;revision=${invoiceRevision(paid)}">Скачать все PDF в ZIP (${paid.length})</a>
       <button type="button" id="preview-report" aria-expanded="false" aria-controls="invoice-report">Превью отчёта</button>
     </div>
-    ${separate !== due ? `<p class="notice">Сумма отдельных инвойсов ${usd(separate)}. В каждом PDF округление выполняется отдельно.</p>` : ""}
     <div id="invoice-report" hidden>
-      <div class="pay-actions"><label>Язык отчёта <select id="report-language"><option value="en">English</option><option value="ru">Русский</option></select></label>
-      <button type="button" id="copy-report">Скопировать</button><span role="status" id="copy-result"></span></div>
-      ${(["en", "ru"] as const).map(lang => `<textarea readonly id="report-${lang}" aria-label="Отчёт для заказчика" lang="${lang}" rows="${Math.min(paid.length + 5, 16)}" ${lang === "ru" ? "hidden" : ""}>${escape(invoiceReport(paid, month, lang))}</textarea>`).join("")}
+      <div class="pay-actions"><button type="button" id="copy-report">Скопировать</button><span role="status" id="copy-result"></span></div>
+      <textarea readonly aria-label="Отчёт для заказчика" lang="ru" rows="${Math.min(paid.length + 5, 16)}">${escape(invoiceReport(paid, month))}</textarea>
     </div>` : '<p class="muted">Сохраните выплату, чтобы скачать инвойсы и скопировать отчёт для заказчика.</p>'}
     ${paid.some(row => row.archived) ? '<p class="notice">В итог входят сохранённые выплаты сотрудников из архива. Проверьте их перед печатью.</p>' : ""}
   </section>
@@ -54,6 +53,7 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
   <p class="muted">Здесь активные сотрудники из «Обзора» и добавленные вручную. В инвойс входят только сохранённые выплаты.</p>
   ${rows.some(row => !row.archived) ? "" : "<p>В этом месяце пока нет активных сотрудников.</p>"}
   ${rows.map((row, index) => {
+    const amount = invoiceAmount(row.net);
     const hourly = row.mode === "hourly";
     const fields = `<input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="month" value="${month}">
       <input type="hidden" name="id" value="${row.id}"><input type="hidden" name="revision" value="${escape(row.revision)}">`;
@@ -76,7 +76,8 @@ export function payrollView(rows: PayrollRow[], month: string, csrf: string, esc
         <form method="post" action="/admin/payroll">${fields}<input type="hidden" name="action" value="archive">
           <button class="quiet">Убрать с выбранного месяца</button></form></details>` : ""}
       </details>
-      ${row.net ? `<a href="${invoice}&amp;id=${row.id}">Инвойс на ${money(gross(row.net))} USD →</a>` : ""}
+      ${row.net ? `<div class="pay-breakdown"><small>До округления ${usd(amount.before)} · Округление +${usd(amount.rounding)}</small>
+        <a href="${invoice}&amp;id=${row.id}">Инвойс на ${usd(amount.due)} →</a></div>` : ""}
     </div>`;
   }).join("")}</section>`;
 }
@@ -85,7 +86,6 @@ export const payrollJs = `
 const preview = document.getElementById('preview-report');
 if (preview) {
   const panel = document.getElementById('invoice-report');
-  const language = document.getElementById('report-language');
   const status = document.getElementById('copy-result');
   preview.addEventListener('click', () => {
     panel.hidden = !panel.hidden;
@@ -93,14 +93,8 @@ if (preview) {
     preview.textContent = panel.hidden ? 'Превью отчёта' : 'Скрыть отчёт';
     status.textContent = '';
   });
-  function showReport() {
-    panel.querySelectorAll('textarea').forEach(field => { field.hidden = field.lang !== language.value; });
-    status.textContent = '';
-  }
-  language.addEventListener('change', showReport);
-  window.addEventListener('pageshow', showReport);
   document.getElementById('copy-report').addEventListener('click', async () => {
-    const field = panel.querySelector('textarea:not([hidden])');
+    const field = panel.querySelector('textarea');
     try {
       await navigator.clipboard.writeText(field.value);
       status.textContent = 'Скопировано';
@@ -130,12 +124,12 @@ export const payrollCss = `
 .pay-actions{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:14px 0}
 .pay-actions a{background:#305cb8;color:white;border-radius:8px;padding:10px 13px}
 #invoice-report textarea{width:100%;font:inherit;line-height:1.5;padding:12px;border-radius:8px;border:1px solid #94a3b888;resize:vertical}
-#invoice-report [hidden],#invoice-report[hidden]{display:none}
+#invoice-report[hidden]{display:none}
 .pay-add summary{cursor:pointer;font-weight:600;color:#305cb8}.pay-add label,.pay-add input{max-width:100%;min-width:0}
 @media(prefers-color-scheme:dark){.pay-add summary{color:#a9c7ff}}
 .pay-row{padding:16px 0;border-top:1px solid #94a3b844;overflow-wrap:anywhere}
 .pay-row summary{cursor:pointer}.pay-row summary small{margin:0 12px}.pay-row summary b{float:right}
-.pay-row summary:after{content:"";display:block;clear:both}.pay-row form,.pay-row>a{margin-top:14px}
-.pay-row>a{display:block;text-align:right}.pay-row label,.pay-row input{max-width:100%;min-width:0}
-@media(max-width:650px){.pay-row summary b,.pay-row summary small{display:block;float:none;margin:6px 0}.pay-row>a{text-align:left}}
+.pay-row summary:after{content:"";display:block;clear:both}.pay-row form,.pay-breakdown{margin-top:14px}
+.pay-breakdown{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.pay-row label,.pay-row input{max-width:100%;min-width:0}
+@media(max-width:650px){.pay-row summary b,.pay-row summary small{display:block;float:none;margin:6px 0}}
 `;

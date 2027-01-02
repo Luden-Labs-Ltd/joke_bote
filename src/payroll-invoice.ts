@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { gross, type PayrollRow } from "./payroll.js";
+import { monthLabel } from "./month.js";
+import { invoiceAmount, invoiceTotals, type PayrollRow } from "./payroll.js";
 
 function defaults() {
   try {
@@ -14,41 +15,38 @@ function defaults() {
 export const usd = (cents: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(cents / 100);
 
 export function invoiceRevision(rows: PayrollRow[]) {
-  return createHash("sha256").update(JSON.stringify(rows.map(r => [r.id, r.name, r.net, r.revision]))).digest("hex");
+  return createHash("sha256").update(JSON.stringify(rows.map(r => [r.id, r.name, r.net, invoiceAmount(r.net).due, r.revision]))).digest("hex");
 }
 
-export function invoiceReport(rows: PayrollRow[], month: string, language: "en" | "ru") {
-  const english = language === "en";
-  const period = new Intl.DateTimeFormat(english ? "en-US" : "ru-RU", {
-    month: "long", year: "numeric", timeZone: "UTC",
-  }).format(new Date(month + "-01"));
-  const total = rows.reduce((sum, row) => sum + gross(row.net), 0);
+export function invoiceReport(rows: PayrollRow[], month: string) {
+  const dollars = (cents: number) => "$" + (cents / 100).toLocaleString("ru-RU");
   return [
-    english ? `Invoices for ${period}` : `Инвойсы за ${period}`, "",
-    ...rows.map(row => `${row.name.replace(/\s+/g, " ")}: ${usd(gross(row.net))}`),
-    "", `${english ? "Total due" : "Итого к оплате"}: ${usd(total)}`,
+    `Инвойсы за ${monthLabel(month)}`, "",
+    ...rows.map(row => `${row.name.replace(/\s+/g, " ")}: ${dollars(invoiceAmount(row.net).due)}`),
+    "", `Итого к оплате: ${dollars(invoiceTotals(rows).due)}`,
   ].join("\n");
 }
 
 export function invoiceData(rows: PayrollRow[], month: string, individual: boolean, now = new Date()) {
   const template = defaults();
   const issuer = individual ? rows[0].name.toUpperCase() : template.issuer;
-  const net = rows.reduce((sum, row) => sum + row.net, 0);
-  const due = gross(net);
+  const totals = invoiceTotals(rows);
   const date = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "Europe/Minsk" }).format(now);
   const number = month.replace("-", "") + (individual ? "-" + rows[0].id : "");
-  return { template, issuer, net, due, amount: usd(due), date, number };
+  return { template, issuer, ...totals, amount: usd(totals.due), date, number };
 }
 
 export function payrollInvoice(rows: PayrollRow[], month: string, escape: (value: string) => string, individual: boolean) {
-  const { template, issuer, net, due, amount, date, number } = invoiceData(rows, month, individual);
+  const { template, issuer, before, rounding, fee, due, amount, date, number } = invoiceData(rows, month, individual);
   const field = (label: string, value: string, css = "") =>
     `<div class="bill-field ${css}" role="textbox" aria-label="${label}" contenteditable="plaintext-only" spellcheck="false">${escape(value)}</div>`;
   return `<div class="bill-tools"><a href="/admin/payroll?month=${month}">← Зарплаты</a>
     <p>Проверьте номер, дату, PO и реквизиты. Нажмите на поле в инвойсе, чтобы изменить его до печати. Изменения действуют до обновления страницы.</p>
     <details><summary>Расчёт за ${month} · не печатается</summary>
       ${rows.map(row => `<div class="stat-line"><span>${escape(row.name)}${row.role ? " · " + escape(row.role) : ""}<br>${row.mode === "hourly" ? row.hours / 100 + " h × " + (row.rate / 100).toFixed(2) + " USD/h" : "За месяц"}</span><strong>${(row.net / 100).toFixed(2)} USD</strong></div>`).join("")}
-      <div class="stat-line">Удержание 10%<strong>${((due - net) / 100).toFixed(2)} USD</strong></div>
+      <div class="stat-line">До округления<strong>${usd(before)}</strong></div>
+      <div class="stat-line">Округление<strong>+${usd(rounding)}</strong></div>
+      <div class="stat-line">Удержание 10% от счёта<strong>${usd(fee)}</strong></div>
       <div class="stat-line">К оплате<strong>${(due / 100).toFixed(2)} USD</strong></div>
     </details>
     <button type="button" id="print-bill">Печать / PDF</button></div>

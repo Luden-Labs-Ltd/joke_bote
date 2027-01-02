@@ -34,6 +34,24 @@ export function gross(net: number): number {
   return Math.round(net * 10 / 9);
 }
 
+export function invoiceAmount(net: number) {
+  const before = gross(net);
+  const due = Math.ceil(before / 500) * 500;
+  return { before, due, rounding: due - before };
+}
+
+export function invoiceTotals(rows: Pick<PayrollRow, "net">[]) {
+  let net = 0, before = 0, due = 0;
+  for (const row of rows) {
+    const amount = invoiceAmount(row.net);
+    net += row.net;
+    before += amount.before;
+    due += amount.due;
+  }
+  const fee = due / 10;
+  return { net, before, due, rounding: due - before, fee, surplus: due - fee - net };
+}
+
 function validateMonth(month: string): void {
   if (selectedMonth(month) !== month) throw new PayrollValidationError("Проверьте месяц выплаты.");
 }
