@@ -223,6 +223,31 @@ test("admin requires login and CSRF for changes", async () => {
     const badPost = await fetch(`${base}/admin/hide`, { method: "POST", headers: { Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ id: String(store.authors()[0].id), hidden: "1" }) });
     assert.equal(badPost.status, 403);
     const csrf = html.match(/name="csrf" value="([a-f0-9]+)"/)[1];
+    const payroll = base + "/admin/payroll";
+    const invoice = payroll + "/invoice?month=2025-01";
+    assert.equal((await fetch(invoice, { redirect: "manual" })).status, 303);
+    const headers = { Cookie: cookie };
+    const payrollPage = await fetch(payroll + "?month=2025-01", { headers });
+    assert.equal(payrollPage.headers.get("cache-control"), "no-store");
+    const formHtml = await payrollPage.text();
+    assert.match(formHtml, /Alice/);
+    const revision = formHtml.match(/name="revision" value="([^"]*)"/)[1];
+    const id = String(store.authors()[0].id);
+    const save = (patch = {}) => fetch(payroll, { method: "POST", redirect: "manual", headers,
+      body: new URLSearchParams({ csrf, id, revision, month: "2025-01", action: "save", mode: "hourly", rate: "8", hours: "125", ...patch }) });
+    assert.equal((await save({ csrf: "" })).status, 403);
+    assert.equal((await save({ month: "bad" })).status, 400);
+    assert.equal((await fetch(invoice, { headers })).status, 404);
+    assert.equal((await save()).status, 303);
+    assert.equal((await save({ rate: "16" })).status, 409);
+    assert.equal((await fetch(invoice + "&id=999", { headers })).status, 404);
+    for (const path of [invoice, invoice + "&id=" + id]) {
+      const bill = await (await fetch(path, { headers })).text();
+      assert.match(bill, /125 h × 8.00 USD/);
+      assert.match(bill, />1000\.00 USD</);
+      assert.match(bill, />111\.11 USD</);
+      assert.match(bill, />1111\.11 USD</);
+    }
     const goodPost = await fetch(`${base}/admin/hide`, { method: "POST", redirect: "manual", headers: { Cookie: cookie, "Content-Type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ csrf, id: String(store.authors()[0].id), hidden: "1" }) });
     assert.equal(goodPost.status, 303);
     assert.equal(store.authors()[0].hidden, 1);

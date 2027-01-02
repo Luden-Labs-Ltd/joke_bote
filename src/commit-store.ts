@@ -1,3 +1,4 @@
+import { Payroll } from "./payroll.js";
 import { CommitAuditStore } from "./commit-audit.js";
 import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
@@ -28,6 +29,7 @@ export type Project = { id: number; name: string; description: string; draft: st
 
 export class CommitStore {
   private db: Database.Database;
+  readonly payroll: Payroll;
   readonly audit: CommitAuditStore;
 
   constructor(path: string) {
@@ -105,6 +107,7 @@ export class CommitStore {
     }
     if (!columns.some(c => c.name === "message_id")) this.db.exec("ALTER TABLE commit_deliveries ADD COLUMN message_id INTEGER");
     if (!columns.some(c => c.name === "author")) this.db.exec("ALTER TABLE commit_deliveries ADD COLUMN author TEXT");
+    this.payroll = new Payroll(this.db);
     this.audit = new CommitAuditStore(this.db);
     this.db.exec("CREATE INDEX IF NOT EXISTS commit_deliveries_patch ON commit_deliveries(repository, chat_id, patch_hash, delivered_at) WHERE patch_hash IS NOT NULL");
     this.db.exec("CREATE INDEX IF NOT EXISTS commit_deliveries_tree ON commit_deliveries(repository, chat_id, tree_sha)");

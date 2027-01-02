@@ -1,3 +1,5 @@
+import { PayrollConflictError, PayrollNotFoundError, PayrollValidationError } from "./payroll.js";
+import { payrollCss, payrollInvoice, payrollJs, payrollView } from "./payroll-view.js";
 import { costView } from "./cost-view.js";
 import type { Invoices } from "./invoices.js";
 import { invoiceView } from "./invoice-view.js";
@@ -76,6 +78,12 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
     const id = Number(form.get("id"));
     const postMonth = selectedMonth(form.get("month"));
     try {
+      if (url.pathname === "/admin/payroll") {
+        if (form.get("month") !== postMonth) throw new PayrollValidationError("Проверьте месяц.");
+        store.payroll.save(postMonth, id, form);
+        redirect(response, `/admin/payroll?month=${postMonth}#pay-${id}`);
+        return true;
+      }
       if (url.pathname === "/admin/costs" && config.invoices) {
         config.invoices.costs.update(form);
         redirect(response, `/admin/costs?month=${postMonth}`);
@@ -148,11 +156,30 @@ export async function handleAdmin(request: IncomingMessage, response: ServerResp
       else { response.writeHead(404).end(); return true; }
       redirect(response, "/admin/people");
     } catch (error) {
+      if (url.pathname === "/admin/payroll") {
+        const known = error instanceof PayrollConflictError || error instanceof PayrollNotFoundError || error instanceof PayrollValidationError;
+        const reason = known ? error.message : "Попробуйте сохранить выплату позже.";
+        sendHtml(response, page("Ошибка", `<h1>Не удалось сохранить выплату</h1><p>${escapeHtml(reason)}</p>
+          <a href="/admin/payroll?month=${postMonth}">Вернуться к зарплатам</a>`, true, csrf), known ? error.statusCode : 500);
+        return true;
+      }
       sendHtml(response, page("Ошибка", `<h1>Не удалось сохранить</h1><p>${escapeHtml(String(error))}</p>`, true, csrf), 400);
     }
     return true;
   }
 
+  if (request.method === "GET" && url.pathname === "/admin/payroll") {
+    sendHtml(response, page("Зарплаты", monthPicker(month) + payrollView(store.payroll.list(month), month, csrf, escapeHtml), true, csrf));
+    return true;
+  }
+  if (request.method === "GET" && url.pathname === "/admin/payroll/invoice") {
+    const id = url.searchParams.get("id");
+    if (url.searchParams.get("month") !== month) { response.writeHead(400).end(); return true; }
+    const rows = store.payroll.list(month).filter(row => row.net && (id === null || String(row.id) === id));
+    if (!rows.length) { response.writeHead(404).end(); return true; }
+    sendHtml(response, page(`Invoice ${month}`, payrollInvoice(rows, month, escapeHtml), true, csrf));
+    return true;
+  }
   if (url.pathname === "/admin/costs" && request.method === "GET" && config.invoices) {
     sendHtml(response, page("Расходы", `<h1>Расходы</h1><a href="/admin/invoices?month=${month}">Инвойсы за этот месяц</a>` + monthPicker(month) + (month === currentMonth() ? config.liveCosts?.() ?? "" : "") + costView(config.invoices.costs.view(month), csrf, escapeHtml), true, csrf));
     return true;
@@ -370,8 +397,8 @@ function loginPage(error: boolean): string {
 }
 
 function page(title: string, content: string, authenticated: boolean, csrf = ""): string {
-  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Manager Bot</title><style>${css}${mobileHeaderCss}${dashboardCss}${polishCss}${interactionCss}${responsiveFilterCss}${activityCss}${profileDetailCss}${monthCss}</style></head><body>
-    ${authenticated ? `<header><a class="brand" href="/admin">Manager Bot</a><nav><a href="/admin">Обзор</a><a href="/admin/people">Сотрудники</a><a href="/admin/projects">Проекты</a><a href="/admin/invoices">Инвойсы</a><a href="/admin/costs">Расходы</a><a href="/admin/commits">Коммиты</a><a href="/admin/import">Загрузка</a></nav><form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="quiet" data-loading-label="Выходим…">Выйти</button></form></header>` : ""}
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)} · Manager Bot</title><style>${css}${payrollCss}${mobileHeaderCss}${dashboardCss}${polishCss}${interactionCss}${responsiveFilterCss}${activityCss}${profileDetailCss}${monthCss}</style></head><body>
+    ${authenticated ? `<header><a class="brand" href="/admin">Manager Bot</a><nav><a href="/admin">Обзор</a><a href="/admin/people">Сотрудники</a><a href="/admin/payroll">Зарплаты</a><a href="/admin/projects">Проекты</a><a href="/admin/invoices">Инвойсы</a><a href="/admin/costs">Расходы</a><a href="/admin/commits">Коммиты</a><a href="/admin/import">Загрузка</a></nav><form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="${csrf}"><button class="quiet" data-loading-label="Выходим…">Выйти</button></form></header>` : ""}
     <main>${content}</main><script>${interactionJs}</script></body></html>`;
 }
 
@@ -384,7 +411,7 @@ const responsiveFilterCss = `.commit-hint{font-size:13px;margin:-6px 0 18px}@med
 const activityCss = `.activity-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:24px;margin-bottom:22px}.activity-heading h2{margin-bottom:4px}.last-commit{display:flex;flex-direction:column;gap:4px;text-align:right;white-space:nowrap}.last-commit span{font-size:12px;color:#647084}.last-commit strong{font-size:16px}.activity-days{display:grid;gap:12px}.activity-day{display:grid;grid-template-columns:140px minmax(0,1fr) 64px;align-items:center;gap:14px;font-size:14px}.activity-day strong{text-align:right;font-size:16px}.activity-track{height:13px;border-radius:7px;background:#e9eef6;overflow:hidden}.activity-fill{height:100%;border-radius:7px;background:#4678db}@media(max-width:600px){.activity-heading{flex-wrap:wrap;gap:14px}.last-commit{text-align:left}.activity-day{grid-template-columns:90px minmax(0,1fr) 35px;gap:8px;font-size:12px}.activity-day strong{font-size:14px}}@media(prefers-color-scheme:dark){.last-commit span{color:#a5b4c7}.activity-track{background:#344155}.activity-fill{background:#7ca6ff}.project-row,.project-row:visited{color:#edf2f8}}`;
 const profileDetailCss = `.activity-day-link{color:inherit;border-radius:7px;margin:-3px -7px;padding:3px 7px}.activity-day-link:hover,.days-list a:hover{background:#eef3fd;text-decoration:none}.activity-day-link strong:after{content:' →';color:#305cb8}.days-detail{margin-top:20px;border-top:1px solid #e0e6ef;padding-top:12px}.days-detail summary{cursor:pointer;color:#305cb8;font-weight:600}.days-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 24px;margin-top:12px}.days-list a{display:flex;justify-content:space-between;gap:12px;padding:8px;color:inherit;border-radius:6px}.commit-size{display:block;margin-top:5px;font-size:12px}.commit-size span:first-child{color:#247851}.commit-size span:last-child{color:#ba4b4b}.commit-size-hint{font-size:13px;margin-top:-8px}@media(max-width:600px){.days-list{grid-template-columns:1fr}}@media(prefers-color-scheme:dark){.activity-day-link:hover,.days-list a:hover{background:#263c58}.activity-day-link strong:after,.days-detail summary{color:#92b5ff}.days-detail{border-color:#334155}.commit-size span:first-child{color:#7bd8a6}.commit-size span:last-child{color:#ff9a9a}}`;
 const monthCss = `.month-picker{display:flex;align-items:end;gap:10px;margin:0 0 22px}.month-picker label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:#647084}.month-picker input{min-width:170px}.month-card-label{font-size:20px!important}.project-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:22px}.project-tile{display:flex;flex-direction:column;gap:12px;padding:20px;border:1px solid #e0e6ef;border-radius:14px;background:#fff;color:inherit}.project-tile:hover{border-color:#4678db;text-decoration:none}.project-tile strong{font-size:18px}.project-tile span{line-height:1.5}.project-tile em{font-size:12px;color:#305cb8}.project-form{display:flex;align-items:end;flex-wrap:wrap;gap:12px}.project-form label{display:flex;flex-direction:column;gap:6px;flex:1 1 220px}.project-form .wide{flex-basis:100%}.project-form input,.project-form select,.project-form textarea{width:100%}.project-form textarea{font:inherit;border:1px solid #cbd5e1;border-radius:8px;padding:10px;resize:vertical;background:#fff;color:inherit}.project-tile small{margin-top:auto}@media(max-width:600px){.month-picker{flex-wrap:wrap}.month-picker input{min-width:0}.project-grid{grid-template-columns:1fr}}@media(prefers-color-scheme:dark){.month-picker label{color:#a5b4c7}.project-tile{background:#1c2635;border-color:#334155}.project-tile:hover{border-color:#7ca6ff}.project-tile em{color:#92b5ff}.project-form textarea{background:#111827;border-color:#475569}}`;
-const interactionJs = `document.addEventListener('submit',function(event){const form=event.target;if(!(form instanceof HTMLFormElement))return;if(form.dataset.submitting==='1'){event.preventDefault();return}const button=event.submitter instanceof HTMLButtonElement?event.submitter:form.querySelector('button');if(!button)return;form.dataset.submitting='1';button.dataset.originalLabel=button.textContent||'';button.textContent=button.dataset.loadingLabel||(form.action.endsWith('/login')?'Входим…':form.method.toLowerCase()==='get'?'Показываю…':'Сохраняю…');button.classList.add('is-loading');button.setAttribute('aria-busy','true');button.disabled=true});document.addEventListener('change',function(event){const select=event.target;if(!(select instanceof HTMLSelectElement)||select.name!=='author'||!select.form||!select.form.action.endsWith('/commits'))return;const repository=select.form.elements.namedItem('repository');if(repository instanceof HTMLSelectElement)repository.value='';select.form.requestSubmit()});window.addEventListener('pageshow',function(){document.querySelectorAll('form[data-submitting="1"]').forEach(function(form){form.dataset.submitting='0';form.querySelectorAll('button.is-loading').forEach(function(button){button.textContent=button.dataset.originalLabel||button.textContent;button.disabled=false;button.classList.remove('is-loading');button.removeAttribute('aria-busy')})})});`;
+const interactionJs = payrollJs + `document.addEventListener('submit',function(event){const form=event.target;if(!(form instanceof HTMLFormElement))return;if(form.dataset.submitting==='1'){event.preventDefault();return}const button=event.submitter instanceof HTMLButtonElement?event.submitter:form.querySelector('button');if(!button)return;form.dataset.submitting='1';button.dataset.originalLabel=button.textContent||'';button.textContent=button.dataset.loadingLabel||(form.getAttribute('action')==='/admin/login'?'Входим…':form.method.toLowerCase()==='get'?'Показываю…':'Сохраняю…');button.classList.add('is-loading');button.setAttribute('aria-busy','true');button.disabled=true});document.addEventListener('change',function(event){const select=event.target;if(!(select instanceof HTMLSelectElement)||select.name!=='author'||!select.form||!select.form.action.endsWith('/commits'))return;const repository=select.form.elements.namedItem('repository');if(repository instanceof HTMLSelectElement)repository.value='';select.form.requestSubmit()});window.addEventListener('pageshow',function(){document.querySelectorAll('form[data-submitting="1"]').forEach(function(form){form.dataset.submitting='0';form.querySelectorAll('button.is-loading').forEach(function(button){button.textContent=button.dataset.originalLabel||button.textContent;button.disabled=false;button.classList.remove('is-loading');button.removeAttribute('aria-busy')})})});`;
 
 function getSession(request: IncomingMessage, secret: string): string | null {
   const cookie = request.headers.cookie?.split(";").map((item) => item.trim()).find((item) => item.startsWith("admin_session="))?.slice(14);

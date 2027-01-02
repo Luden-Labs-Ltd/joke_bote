@@ -1,0 +1,141 @@
+import type Database from "better-sqlite3";
+import { randomUUID } from "node:crypto";
+import { monthDays, selectedMonth } from "./month.js";
+
+export type PayrollRow = {
+  id: number;
+  name: string;
+  archived: boolean;
+  mode: "hourly" | "fixed";
+  rate: number;
+  hours: number;
+  net: number;
+  revision: string;
+};
+
+export class PayrollValidationError extends Error {
+  readonly statusCode = 400;
+}
+
+export class PayrollConflictError extends Error {
+  readonly statusCode = 409;
+}
+
+export class PayrollNotFoundError extends Error {
+  readonly statusCode = 404;
+}
+
+const maxHourlyRate = 10_000_000;
+const maxMonthlyNet = 10_000_000_000;
+
+export function gross(net: number): number {
+  return Math.round(net * 10 / 9);
+}
+
+function validateMonth(month: string): void {
+  if (selectedMonth(month) !== month) throw new PayrollValidationError("Проверьте месяц выплаты.");
+}
+
+function hundredths(value: string | null, max: number, message: string): number {
+  const raw = value?.trim() ?? "";
+  if (!raw) return 0;
+  if (!/^(?:\d{1,9}(?:[.,]\d{1,2})?|[.,]\d{1,2})$/.test(raw)) throw new PayrollValidationError(message);
+  const [whole, fraction = ""] = raw.split(/[.,]/);
+  const units = Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  if (units > max) throw new PayrollValidationError(message);
+  return units;
+}
+
+function parseEntry(month: string, form: URLSearchParams): Pick<PayrollRow, "mode" | "rate" | "hours" | "net"> {
+  const mode = form.get("mode");
+  if (mode !== "hourly" && mode !== "fixed") throw new PayrollValidationError("Выберите способ расчёта выплаты.");
+  const rate = mode === "hourly"
+    ? hundredths(form.get("rate"), maxHourlyRate, "Укажите ставку до 100 000 USD в час с точностью до цента.")
+    : hundredths(form.get("rate"), maxMonthlyNet, "Укажите сумму до 100 000 000 USD с точностью до цента.");
+  const maxHours = monthDays(month).length * 24;
+  const hours = mode === "hourly"
+    ? hundredths(form.get("hours"), maxHours * 100, `Укажите часы с точностью до сотых. В выбранном месяце их ${maxHours}.`)
+    : 0;
+  const net = mode === "hourly" ? Math.round(rate * hours / 100) : rate;
+  if (net === 0 || net > maxMonthlyNet) throw new PayrollValidationError("Сумма выплаты должна быть от 0,01 до 100 000 000 USD.");
+  return { mode, rate, hours, net };
+}
+
+type PayrollRecord = Omit<PayrollRow, "archived" | "revision"> & {
+  archived: 0 | 1;
+  savedRevision: string | null;
+  carriedRevision: string | null;
+};
+
+export class Payroll {
+  constructor(private readonly db: Database.Database) {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS payroll_entries (
+        author_id INTEGER NOT NULL REFERENCES authors(id), month TEXT NOT NULL,
+        mode TEXT CHECK(mode IN ('hourly', 'fixed')), rate INTEGER CHECK(rate > 0),
+        hours INTEGER CHECK(hours >= 0), net INTEGER CHECK(net > 0), revision TEXT NOT NULL,
+        PRIMARY KEY(author_id, month),
+        CHECK((mode IS NULL AND rate IS NULL AND hours IS NULL AND net IS NULL)
+          OR (mode IS NOT NULL AND rate IS NOT NULL AND hours IS NOT NULL AND net IS NOT NULL))
+      );
+    `);
+  }
+
+  private rows(month: string, id?: number): PayrollRow[] {
+    const records = this.db.prepare(`
+      SELECT a.id, a.name, (a.hidden != 0 OR a.merged_into IS NOT NULL) AS archived,
+        COALESCE(saved.mode, carry.mode, 'hourly') AS mode,
+        COALESCE(saved.rate, carry.rate, 0) AS rate,
+        COALESCE(saved.hours, 0) AS hours, COALESCE(saved.net, 0) AS net,
+        saved.revision AS savedRevision, carry.revision AS carriedRevision
+      FROM authors a
+      LEFT JOIN payroll_entries saved ON saved.author_id = a.id AND saved.month = @month
+      LEFT JOIN payroll_entries carry ON saved.net IS NULL AND carry.author_id = a.id AND carry.month = (
+        SELECT prior.month FROM payroll_entries prior
+        WHERE prior.author_id = a.id AND prior.month < @month AND prior.net IS NOT NULL
+        ORDER BY prior.month DESC LIMIT 1
+      )
+      WHERE ((a.hidden = 0 AND a.merged_into IS NULL) OR saved.net IS NOT NULL)
+      ${id === undefined ? "" : "AND a.id = @id"}
+      ORDER BY archived, a.name COLLATE NOCASE, a.id
+    `).all(id === undefined ? { month } : { month, id }) as PayrollRecord[];
+
+    return records.map(({ archived, savedRevision, carriedRevision, ...row }) => ({
+      ...row,
+      archived: Boolean(archived),
+      revision: `${month}:${row.id}:${archived}:${savedRevision ?? ""}:${carriedRevision ?? ""}`,
+    }));
+  }
+
+  list(month: string): PayrollRow[] {
+    validateMonth(month);
+    return this.rows(month);
+  }
+
+  save(month: string, id: number, form: URLSearchParams): void {
+    validateMonth(month);
+    if (!Number.isSafeInteger(id) || id < 1) throw new PayrollValidationError("Проверьте сотрудника.");
+    const action = form.get("action");
+    if (action !== "save" && action !== "clear") throw new PayrollValidationError("Проверьте действие.");
+    const revision = form.get("revision");
+    if (!revision) throw new PayrollValidationError("Обновите страницу выплаты.");
+
+    this.db.transaction(() => {
+      const [row] = this.rows(month, id);
+      if (!row) throw new PayrollNotFoundError("Сотрудник не найден за выбранный месяц.");
+      if (row.revision !== revision) throw new PayrollConflictError("Выплата изменилась. Обновите страницу и повторите действие.");
+      if (row.archived && action === "save") throw new PayrollConflictError("Выплата сотрудника находится в архиве.");
+      if (action === "clear" && row.net === 0) return;
+
+      // Retain the revision when clearing so a form from before the first save stays stale.
+      const entry = action === "save" ? parseEntry(month, form) : null;
+      this.db.prepare(`
+        INSERT INTO payroll_entries(author_id, month, mode, rate, hours, net, revision)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(author_id, month) DO UPDATE SET
+          mode = excluded.mode, rate = excluded.rate, hours = excluded.hours,
+          net = excluded.net, revision = excluded.revision
+      `).run(id, month, entry?.mode ?? null, entry?.rate ?? null, entry?.hours ?? null, entry?.net ?? null, randomUUID());
+    }).immediate();
+  }
+}
